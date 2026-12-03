@@ -9,6 +9,7 @@ use crate::{OBD, PAUSE_OBD_COUNT, service::tpms::{
     protocol::normal_single_frame, TpmsTarget,
 }};
 use crate::diagnostics::isotp::reassembly::{reassemble, Addressing};
+use crate::service::tpms::access::{Profile, Read, ReadPlan, Observation};
 use serde::Serialize;
 use serialport::SerialPort;
 use std::sync::{Mutex, TryLockError};
@@ -30,6 +31,8 @@ pub struct ProbeTrace {
     pub protocol: Option<u8>,
     pub candidate_pressures_psi: Option<[u8; 4]>,
     pub identification: Option<IdentificationObservation>,
+    pub observation: Option<Observation>,
+    pub decode_error: Option<String>,
     pub probe: &'static str,
     pub reconnect_required: bool,
 }
@@ -42,13 +45,19 @@ const IDENTIFICATION_REQUEST: &str = "021A870000000000";
 pub enum ProbeKind {
     Identification,
     Pressure,
+    Sensor(u8),
+    SensorDiagnostic(u8),
+    TroubleCodes,
 }
 
 impl ProbeKind {
-    fn command(self) -> &'static str {
+    fn operation(self) -> Read {
         match self {
-            Self::Identification => IDENTIFICATION_REQUEST,
-            Self::Pressure => PRESSURE_REQUEST,
+            Self::Identification => Read::Identification,
+            Self::Pressure => Read::RoadPressures,
+            Self::Sensor(slot) => Read::Sensor(slot),
+            Self::SensorDiagnostic(slot) => Read::SensorDiagnostic(slot),
+            Self::TroubleCodes => Read::TroubleCodes,
         }
     }
 
@@ -56,8 +65,12 @@ impl ProbeKind {
         match self {
             Self::Identification => "Identification",
             Self::Pressure => "Pressure",
+            Self::Sensor(_) => "Individual sensor",
+            Self::SensorDiagnostic(_) => "Sensor diagnostics",
+            Self::TroubleCodes => "Trouble codes",
         }
     }
+
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -146,10 +159,13 @@ fn run_probe<F>(kind: ProbeKind, mut exchange: F) -> ProbeTrace
 where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
     let mut trace = ProbeTrace {
         entries: Vec::new(), outcome: String::new(), protocol: None,
-        candidate_pressures_psi: None, identification: None,
+        candidate_pressures_psi: None, identification: None, observation: None, decode_error: None,
         probe: kind.name(), reconnect_required: true,
     };
     let result = (|| {
+        let plan = ReadPlan::new(Profile::Vehicle(TpmsTarget::JeepCompass2014Wcm), kind.operation())
+            .map_err(|_| TransportError::InvalidConfiguration)?;
+        let command = plan.request_frame().iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join("");
         parse_version(&query(&mut trace, &mut exchange, "ATI")?)?;
         let protocol = fixed_can(&query(&mut trace, &mut exchange, "ATDPN")?)?;
         trace.protocol = Some(protocol);
@@ -165,7 +181,7 @@ where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
                 return Err(TransportError::UnexpectedReply);
             }
         }
-        if kind == ProbeKind::Identification {
+        if matches!(kind, ProbeKind::Identification | ProbeKind::TroubleCodes) {
             for command in IDENTIFICATION_FLOW {
                 let response = query(&mut trace, &mut exchange, command)?;
                 if reply_line(&response, command)? != "OK" {
@@ -176,10 +192,21 @@ where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
         if fixed_can(&query(&mut trace, &mut exchange, "ATDPN")?)? != protocol {
             return Err(TransportError::InvalidConfiguration);
         }
-        let response = query(&mut trace, &mut exchange, kind.command())?;
+        let response = query(&mut trace, &mut exchange, &command)?;
         match kind {
             ProbeKind::Identification => trace.identification = observe_identification(&response),
             ProbeKind::Pressure => trace.candidate_pressures_psi = candidate_pressures(&response),
+            _ => (),
+        }
+        match parse_frames(&response, &command) {
+            Ok(frames) => {
+                let refs: Vec<_> = frames.iter().map(|f| (f.sender, f.data.as_slice())).collect();
+                match plan.decode(&refs) {
+                    Ok(observation) => trace.observation = Some(observation),
+                    Err(err) => trace.decode_error = Some(format!("{err:?}")),
+                }
+            }
+            Err(err) => trace.decode_error = Some(format!("{err:?}")),
         }
         Ok(())
     })();
@@ -190,7 +217,8 @@ where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
             "Matching identification prefix captured; incomplete ISO-TP response. WCM identity NOT verified.".into(),
         Ok(()) if trace.candidate_pressures_psi.is_some() =>
             "Matching reference-layout reply; module identity and pressure interpretation NOT verified.".into(),
-        Ok(()) => "Raw reply captured. No verified pressure data; no response does not prove absence of TPMS.".into(),
+        Ok(()) if trace.observation.is_some() => "Matching experimental read decoded; vehicle layout and module identity NOT verified.".into(),
+        Ok(()) => "Raw reply captured. No validated TPMS observation; no response does not prove absence of TPMS.".into(),
         Err(e) => format!("Probe stopped: {e:?}. Fixed CAN protocol 6 (500 kbps) is required; inspect the transcript."),
     };
     trace
@@ -226,6 +254,25 @@ mod tests {
         assert!(trace.reconnect_required);
         assert_eq!(trace.entries.last().unwrap().command, PRESSURE_REQUEST);
         assert_eq!(trace.entries.iter().filter(|e| !e.command.starts_with("AT")).count(), 1);
+    }
+
+    #[test]
+    fn generic_sensor_and_fault_reads_use_one_allowlisted_request() {
+        for (kind, command, response) in [
+            (ProbeKind::Sensor(1), "0221200000000000", "500 06 61 20 21 55 01 A3 00\r"),
+            (ProbeKind::SensorDiagnostic(1), "0221250000000000", "500 04 61 25 02 01 00 00 00\r"),
+            (ProbeKind::TroubleCodes, "041800FF00000000", "500 05 58 01 A1 02 27 00 00\r"),
+        ] {
+            let trace = run_probe(kind, |cmd, raw| {
+                raw.extend_from_slice(if cmd == command { response.as_bytes() } else { reply(cmd, "6").as_bytes() });
+                Ok(())
+            });
+            assert!(trace.observation.is_some(), "{:?}", trace.decode_error);
+            assert_eq!(trace.entries.last().unwrap().command, command);
+            assert_eq!(trace.entries.iter().filter(|e| !e.command.starts_with("AT")).count(), 1);
+        }
+        let trace = run_probe(ProbeKind::Sensor(0), |_, _| panic!("invalid slot must not send traffic"));
+        assert!(trace.entries.is_empty());
     }
 
     #[test]

@@ -13,7 +13,7 @@ pub const EXTENDED_ADDRESS: u8 = 0x2a;
 pub struct SensorId(u32);
 
 impl SensorId {
-    fn from_data(data: &[u8]) -> Result<Self, ProtocolError> {
+    pub(crate) fn from_data(data: &[u8]) -> Result<Self, ProtocolError> {
         let bytes: [u8; 4] = data.try_into().map_err(|_| ProtocolError::InvalidLength)?;
         // The observed Toyota profile uses the low 28 bits of the returned ID.
         let id = u32::from_be_bytes(bytes) & 0x0fff_ffff;
@@ -22,6 +22,8 @@ impl SensorId {
         }
         Ok(Self(id))
     }
+
+    pub(crate) fn value(self) -> u32 { self.0 }
 
     pub fn as_hex(self) -> String {
         format!("{:08X}", self.0)
@@ -35,7 +37,10 @@ fn data_for(sender: u32, frame: &[u8], identifier: u8) -> Result<&[u8], Protocol
 
 /// Decode the observed two-byte count response. Reject unknown layouts.
 pub fn decode_count(sender: u32, frame: &[u8]) -> Result<usize, ProtocolError> {
-    let data = data_for(sender, frame, 0x06)?;
+    decode_count_data(data_for(sender, frame, 0x06)?)
+}
+
+pub(crate) fn decode_count_data(data: &[u8]) -> Result<usize, ProtocolError> {
     if data.len() != 2 {
         return Err(ProtocolError::InvalidLength);
     }

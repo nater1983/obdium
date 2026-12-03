@@ -178,6 +178,11 @@ probeRun.addEventListener("click", async () => {
       lines.push("Candidate reference-layout pressure bytes (PSI): " + trace.candidatePressuresPsi.join(", "),
         "Not verified for this vehicle; compare with a gauge.");
     }
+    if (trace.observation) {
+      lines.push("Generic reference observation (NOT verified):",
+        JSON.stringify(trace.observation, null, 2));
+    }
+    if (trace.decodeError) lines.push("Generic decoder: " + trace.decodeError);
     lines.push(trace.outcome, "Reconnect normally before resuming diagnostics.");
     probeOutput.value = lines.join("\n");
     probeStatus.textContent = trace.outcome + " Reconnect normally.";

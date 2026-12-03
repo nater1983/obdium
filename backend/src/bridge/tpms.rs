@@ -165,6 +165,16 @@ pub async fn tpms_probe_compass(confirmed: bool, probe: String) -> Result<obdium
     let kind = match probe.as_str() {
         "identification" => ProbeKind::Identification,
         "pressure" => ProbeKind::Pressure,
+        "faults" => ProbeKind::TroubleCodes,
+        "sensor-1" => ProbeKind::Sensor(1),
+        "sensor-2" => ProbeKind::Sensor(2),
+        "sensor-3" => ProbeKind::Sensor(3),
+        "sensor-4" => ProbeKind::Sensor(4),
+        "sensor-5" => ProbeKind::Sensor(5),
+        "status-1" => ProbeKind::SensorDiagnostic(1),
+        "status-2" => ProbeKind::SensorDiagnostic(2),
+        "status-3" => ProbeKind::SensorDiagnostic(3),
+        "status-4" => ProbeKind::SensorDiagnostic(4),
         _ => return Err("Unknown experimental probe".into()),
     };
     tokio::task::spawn_blocking(move || {
