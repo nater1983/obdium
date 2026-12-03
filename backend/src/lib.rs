@@ -20,7 +20,14 @@ pub use obd::*;
 pub use pid::*;
 pub use response::*;
 
+#[cfg(target_os = "linux")]
+const CODE_DESC_DB_PATH: &str = "/usr/share/obdium/data/code-descriptions.sqlite";
+#[cfg(not(target_os = "linux"))]
 const CODE_DESC_DB_PATH: &str = "./data/code-descriptions.sqlite";
+
+#[cfg(target_os = "linux")]
+const MODE22_PIDS_DB_PATH: &str = "/usr/share/obdium/data/model-pids.sqlite";
+#[cfg(not(target_os = "linux"))]
 const MODE22_PIDS_DB_PATH: &str = "./data/model-pids.sqlite";
 
 /// Whether or not to pause OBD threads
