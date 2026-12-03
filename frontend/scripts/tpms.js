@@ -171,7 +171,8 @@ probeRun.addEventListener("click", async () => {
       const id = trace.identification;
       lines.push("Identification response (WCM identity unverified): " + id.capturedPduHex,
         "Declared PDU length: " + id.declaredPduLength + " bytes",
-        id.complete ? "Complete single frame" : "Incomplete first frame — no flow control sent.");
+        "Captured frames: " + id.frameCount,
+        id.complete ? "Complete ISO-TP response" : "Incomplete ISO-TP response — not verified.");
     }
     if (trace.candidatePressuresPsi) {
       lines.push("Candidate reference-layout pressure bytes (PSI): " + trace.candidatePressuresPsi.join(", "),

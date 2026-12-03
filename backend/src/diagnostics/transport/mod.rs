@@ -4,6 +4,7 @@
 // Offline configuration transaction foundation; production wiring is deferred.
 #[allow(dead_code)]
 mod configuration;
+mod can_text;
 pub mod probe;
 
 use crate::{OBD, PAUSE_OBD_COUNT};

@@ -3,11 +3,12 @@
 //! Uses only fixed protocol 6 (diagnostic CAN, 11-bit, 500 kbps).
 //! The owner closes the connection after any attempted exchange.
 
-use super::{exchange_capture, parse_protocol, parse_version, reply_line, PollPause, TransportError, SERIAL_TIMEOUT};
+use super::{can_text::parse_frames, exchange_capture, parse_protocol, parse_version, reply_line, PollPause, TransportError, SERIAL_TIMEOUT};
 use crate::{OBD, PAUSE_OBD_COUNT, service::tpms::{
     manufacturers::chrysler::{decode_road_pressures, ReadMode, REFERENCE_RESPONSE_ID},
     protocol::normal_single_frame, TpmsTarget,
 }};
+use crate::diagnostics::isotp::reassembly::{reassemble, Addressing};
 use serde::Serialize;
 use serialport::SerialPort;
 use std::sync::{Mutex, TryLockError};
@@ -66,11 +67,16 @@ pub struct IdentificationObservation {
     declared_pdu_length: usize,
     captured_pdu_hex: String,
     complete: bool,
+    frame_count: usize,
 }
 const SETUP: &[&str] = &[
     "ATE0", "ATL0", "ATH1", "ATS1", "ATD0", "ATCEA", "ATR1",
     "ATCAF0", "ATCFC0", "ATAT0", "ATST64", "ATSH600", "ATCRA500",
 ];
+// Explicit physical flow-control target, 5 ms separation time. Only
+// identification enables adapter-managed flow control after exact filtering.
+const IDENTIFICATION_FLOW: &[&str] = &["ATAL", "ATFCSH600", "ATFCSD300005", "ATFCSM1", "ATCFC1"];
+const IDENTIFICATION_MAX_PDU: usize = 512;
 
 /// The caller must explicitly confirm the parked 2014 Compass. The
 /// experimental profile and the reference CAN IDs are not validated on it.
@@ -110,58 +116,29 @@ fn fixed_can(response: &str) -> Result<u8, TransportError> {
     Ok(protocol)
 }
 
-/// Parse exactly one header-bearing, space-separated classical CAN frame.
-/// Reject ambiguous or mixed adapter replies; the transcript remains available.
-fn reference_frame(response: &str, command: &str) -> Option<Vec<u8>> {
-    let mut lines = response.split(['\r', '\n']).map(str::trim).filter(|s| !s.is_empty());
-    let mut line = lines.next()?;
-    if line.eq_ignore_ascii_case(command) {
-        line = lines.next()?;
-    }
-    if lines.next().is_some() { return None; }
-    let mut tokens = line.split_whitespace();
-    let header = tokens.next()?;
-    if header.len() != 3 || !header.bytes().all(|b| b.is_ascii_hexdigit())
-        || u32::from_str_radix(header, 16).ok()? != REFERENCE_RESPONSE_ID { return None; }
-    let mut data = Vec::new();
-    for token in tokens {
-        if token.len() != 2 || !token.bytes().all(|b| b.is_ascii_hexdigit())
-            || data.len() >= 8 { return None; }
-        data.push(u8::from_str_radix(token, 16).ok()?);
-    }
-    Some(data)
-}
-
 fn candidate_pressures(response: &str) -> Option<[u8; 4]> {
-    let data = reference_frame(response, PRESSURE_REQUEST)?;
-    let pdu = normal_single_frame(REFERENCE_RESPONSE_ID, REFERENCE_RESPONSE_ID, &data).ok()?;
+    let frames = parse_frames(response, PRESSURE_REQUEST).ok()?;
+    if frames.len() != 1 { return None; }
+    let frame = &frames[0];
+    let pdu = normal_single_frame(frame.sender, REFERENCE_RESPONSE_ID, &frame.data).ok()?;
     let decoded = decode_road_pressures(TpmsTarget::JeepCompass2014Wcm,
-        ReadMode::ExperimentalCompass, REFERENCE_RESPONSE_ID, pdu).ok()?;
+        ReadMode::ExperimentalCompass, frame.sender, pdu).ok()?;
     Some(decoded.map(|sample| sample.raw_psi))
 }
 
-/// Capture a single-frame reply or only the first frame of an ISO-TP
-/// identification response. We intentionally do not send flow control,
-/// retry, decode a part number, or issue a second ECU request here.
+/// Reassemble only one identification response. Retain valid incomplete
+/// prefixes, never infer a module identity or part number from the bytes.
 fn observe_identification(response: &str) -> Option<IdentificationObservation> {
-    let data = reference_frame(response, IDENTIFICATION_REQUEST)?;
-    let (declared, pdu, complete) = match data.first()? >> 4 {
-        0 => {
-            let pdu = normal_single_frame(REFERENCE_RESPONSE_ID, REFERENCE_RESPONSE_ID, &data).ok()?;
-            (pdu.len(), pdu, true)
-        }
-        1 if data.len() == 8 => {
-            let declared = (usize::from(data[0] & 0x0f) << 8) | usize::from(data[1]);
-            if declared <= 7 { return None; }
-            (declared, &data[2..], false)
-        }
-        _ => return None,
-    };
-    if !pdu.starts_with(&[0x5a, 0x87]) || pdu.len() <= 2 { return None; }
+    let frames = parse_frames(response, IDENTIFICATION_REQUEST).ok()?;
+    let frame_refs: Vec<_> = frames.iter().map(|f| (f.sender, f.data.as_slice())).collect();
+    let assembly = reassemble(&frame_refs, REFERENCE_RESPONSE_ID, Addressing::Normal,
+        IDENTIFICATION_MAX_PDU).ok()?;
+    if !assembly.payload.starts_with(&[0x5a, 0x87]) || assembly.payload.len() <= 2 { return None; }
     Some(IdentificationObservation {
-        declared_pdu_length: declared,
-        captured_pdu_hex: pdu.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "),
-        complete,
+        declared_pdu_length: assembly.declared_length,
+        captured_pdu_hex: assembly.payload.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "),
+        complete: assembly.is_complete(),
+        frame_count: frames.len(),
     })
 }
 
@@ -188,6 +165,14 @@ where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
                 return Err(TransportError::UnexpectedReply);
             }
         }
+        if kind == ProbeKind::Identification {
+            for command in IDENTIFICATION_FLOW {
+                let response = query(&mut trace, &mut exchange, command)?;
+                if reply_line(&response, command)? != "OK" {
+                    return Err(TransportError::UnexpectedReply);
+                }
+            }
+        }
         if fixed_can(&query(&mut trace, &mut exchange, "ATDPN")?)? != protocol {
             return Err(TransportError::InvalidConfiguration);
         }
@@ -202,7 +187,7 @@ where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
         Ok(()) if trace.identification.as_ref().is_some_and(|i| i.complete) =>
             "Matching identification reply captured; WCM identity NOT verified.".into(),
         Ok(()) if trace.identification.is_some() =>
-            "Matching first identification frame captured; incomplete ISO-TP response. No flow control sent; WCM identity NOT verified.".into(),
+            "Matching identification prefix captured; incomplete ISO-TP response. WCM identity NOT verified.".into(),
         Ok(()) if trace.candidate_pressures_psi.is_some() =>
             "Matching reference-layout reply; module identity and pressure interpretation NOT verified.".into(),
         Ok(()) => "Raw reply captured. No verified pressure data; no response does not prove absence of TPMS.".into(),
@@ -260,7 +245,7 @@ mod tests {
     }
 
     #[test]
-    fn identification_captures_only_first_frame_and_stops() {
+    fn identification_preserves_partial_first_frame_and_stops() {
         let trace = run_probe(ProbeKind::Identification, |cmd, raw| {
             raw.extend_from_slice(reply(cmd, "6").as_bytes()); Ok(())
         });
@@ -268,9 +253,48 @@ mod tests {
         assert_eq!(ident.declared_pdu_length, 16);
         assert_eq!(ident.captured_pdu_hex, "5A 87 01 02 03 04");
         assert!(!ident.complete);
+        assert_eq!(ident.frame_count, 1);
         assert_eq!(trace.entries.last().unwrap().command, IDENTIFICATION_REQUEST);
         assert_eq!(trace.entries.iter().filter(|e| !e.command.starts_with("AT")).count(), 1);
         assert!(trace.candidate_pressures_psi.is_none());
+    }
+
+    #[test]
+    fn identification_reassembles_complete_reply() {
+        let trace = run_probe(ProbeKind::Identification, |cmd, raw| {
+            raw.extend_from_slice(if cmd == IDENTIFICATION_REQUEST {
+                b"500 10 10 5A 87 01 02 03 04\r500 21 05 06 07 08 09 0A 0B\r500 22 0C 0D 0E EE EE EE EE\r"
+            } else { reply(cmd, "6").as_bytes() });
+            Ok(())
+        });
+        let ident = trace.identification.unwrap();
+        assert!(ident.complete);
+        assert_eq!(ident.frame_count, 3);
+        assert_eq!(ident.captured_pdu_hex, "5A 87 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E");
+        assert_eq!(trace.entries.iter().filter(|e| !e.command.starts_with("AT")).count(), 1);
+        let commands: Vec<_> = trace.entries.iter().map(|e| e.command.as_str()).collect();
+        assert!(commands.windows(IDENTIFICATION_FLOW.len()).any(|w| w == IDENTIFICATION_FLOW));
+    }
+
+    #[test]
+    fn identification_flow_configuration_failure_prevents_read() {
+        for failed in IDENTIFICATION_FLOW {
+            let trace = run_probe(ProbeKind::Identification, |cmd, raw| {
+                raw.extend_from_slice(if cmd == *failed { b"?\r" } else { reply(cmd, "6").as_bytes() });
+                Ok(())
+            });
+            assert_eq!(trace.entries.last().unwrap().command, *failed);
+            assert!(trace.entries.iter().all(|e| e.command.starts_with("AT")));
+            assert!(trace.identification.is_none());
+        }
+    }
+
+    #[test]
+    fn pressure_never_enables_automatic_flow_control() {
+        let trace = run_probe(ProbeKind::Pressure, |cmd, raw| {
+            raw.extend_from_slice(reply(cmd, "6").as_bytes()); Ok(())
+        });
+        assert!(trace.entries.iter().all(|e| !IDENTIFICATION_FLOW.contains(&e.command.as_str())));
     }
 
     #[test]
@@ -287,6 +311,7 @@ mod tests {
             "NO DATA", "500 03 7F 1A 31", "501 04 5A 87 41 42",
             "500 10 07 5A 87 01 02 03 04", "500 10 10 5A 87 01",
             "500 04 5A 88 41 42", "500 02 5A 87", "500 04 5A 87 41 42\r500 04 5A 87 41 42",
+            "500 12 01 5A 87 01 02 03 04", "500 10 10 5A 87 01 02 03 04\r500 22 05 06",
         ] {
             assert!(observe_identification(response).is_none(), "{response}");
         }

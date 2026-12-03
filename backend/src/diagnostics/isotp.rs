@@ -1,5 +1,7 @@
 //! Classic CAN ISO-TP single-frame parsing, independent of vehicle profiles.
-//! Multi-frame support will be added separately.
+//! Bounded multi-frame response reassembly lives in the reassembly module.
+
+pub mod reassembly;
 
 use super::ProtocolError;
 

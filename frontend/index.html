@@ -674,7 +674,7 @@
             <h2>Experimental live Compass trace</h2>
             <p>One read-only reference request per capture (0x600 / 0x500). Compass address and layout are not confirmed.
               Select fixed CAN protocol 6 (11-bit, 500 kbps diagnostic CAN) when connecting. This probe does not select a different bus.
-              Start with identification; a multi-frame reply is captured only as an incomplete first frame. Reconnect before selecting pressure.
+              Start with identification; supported adapters use automatic flow control to collect multi-frame responses. Incomplete or malformed replies remain unverified. Reconnect before selecting pressure.
               It resets adapter settings and closes the connection afterwards; reconnect normally before ordinary diagnostics.</p>
             <label for="tpms-probe-kind">Experimental request</label>
             <select id="tpms-probe-kind">
