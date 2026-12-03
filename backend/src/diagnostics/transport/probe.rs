@@ -32,9 +32,19 @@ pub struct ProbeTrace {
     pub candidate_pressures_psi: Option<[u8; 4]>,
     pub identification: Option<IdentificationObservation>,
     pub observation: Option<Observation>,
+    pub module_part_number: Option<String>,
+    pub additional_reads: Vec<AdditionalRead>,
     pub decode_error: Option<String>,
     pub probe: &'static str,
     pub reconnect_required: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdditionalRead {
+    operation: String,
+    observation: Option<Observation>,
+    error: Option<String>,
 }
 
 const PRESSURE_REQUEST: &str = "02213B0000000000";
@@ -159,7 +169,7 @@ fn run_probe<F>(kind: ProbeKind, mut exchange: F) -> ProbeTrace
 where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
     let mut trace = ProbeTrace {
         entries: Vec::new(), outcome: String::new(), protocol: None,
-        candidate_pressures_psi: None, identification: None, observation: None, decode_error: None,
+        candidate_pressures_psi: None, identification: None, observation: None, module_part_number: None, additional_reads: Vec::new(), decode_error: None,
         probe: kind.name(), reconnect_required: true,
     };
     let result = (|| {
@@ -288,11 +298,69 @@ where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
     Ok(())
 }
 
+// Match the part-number field and complete response length from the live
+// 2014 Compass capture. Other metadata bytes need not remain constant.
+// This identifies the observed variant, not every WCM or its sensor layout.
+const CAPTURED_PART: &str = "05026218AQ";
+
+fn matches_captured_module(ident: &IdentificationObservation) -> bool {
+    ident.complete && ident.declared_pdu_length == 22
+        && ident.captured_pdu_hex.starts_with("5A 87 ")
+        && ident.captured_pdu_hex.split_whitespace().count() == 22
+        && ident.captured_pdu_hex.split_whitespace().skip(12)
+            .eq(["30", "35", "30", "32", "36", "32", "31", "38", "41", "51"])
+}
+
+fn additional_read<F>(trace: &mut ProbeTrace, exchange: &mut F, operation: Read, name: String)
+    -> Result<(), TransportError>
+where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
+    use crate::service::tpms::{access::AccessError, protocol::ProtocolError};
+    let plan = ReadPlan::new(Profile::Vehicle(TpmsTarget::JeepCompass2014Wcm), operation)
+        .map_err(|_| TransportError::InvalidConfiguration)?;
+    let command = plan.request_frame().iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join("");
+    let mut read = AdditionalRead { operation: name, observation: None, error: None };
+    let response = match query(trace, exchange, &command) {
+        Ok(r) => r,
+        Err(e) => {
+            read.error = Some(format!("{e:?}"));
+            trace.additional_reads.push(read);
+            return Err(e);
+        }
+    };
+    let result = if reply_line(&response, &command).ok() == Some("NO DATA") {
+        read.error = Some("NO DATA".into());
+        Ok(())
+    } else {
+        match parse_frames(&response, &command) {
+            Ok(frames) => {
+                let refs: Vec<_> = frames.iter().map(|f| (f.sender, f.data.as_slice())).collect();
+                match plan.decode(&refs) {
+                    Ok(o) => { read.observation = Some(o); Ok(()) }
+                    Err(e) => {
+                        read.error = Some(format!("{e:?}"));
+                        // Terminal unsupported replies are not sensor values.
+                        // Response pending, bad sender, sequence or payload
+                        // stops the additional sequence without retry.
+                        if matches!(e, AccessError::Protocol(ProtocolError::NegativeResponse { code: 0x11 | 0x12 | 0x31, .. })) {
+                            Ok(())
+                        } else {
+                            Err(TransportError::UnexpectedReply)
+                        }
+                    }
+                }
+            }
+            Err(e) => { read.error = Some(format!("{e:?}")); Err(e) }
+        }
+    };
+    trace.additional_reads.push(read);
+    result
+}
+
 fn run_live_scan<F>(mut exchange: F) -> ProbeTrace
 where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
     let mut trace = ProbeTrace {
         entries: Vec::new(), outcome: String::new(), protocol: None,
-        candidate_pressures_psi: None, identification: None, observation: None,
+        candidate_pressures_psi: None, identification: None, observation: None, module_part_number: None, additional_reads: Vec::new(),
         decode_error: None, probe: "Live TPMS scan", reconnect_required: false,
     };
     // Use the negotiated protocol, including A6. No ATI or adapter reset.
@@ -342,10 +410,28 @@ where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
         for command in IDENTIFICATION_FLOW { expect_ok(&mut trace, &mut exchange, command)?; }
         let ident = query(&mut trace, &mut exchange, IDENTIFICATION_REQUEST)?;
         trace.identification = observe_identification(&ident);
+        if trace.identification.as_ref().is_some_and(matches_captured_module) {
+            trace.module_part_number = Some(CAPTURED_PART.into());
+            // Preserve the working pressure scan. Additional commands are
+            // reference reads, not verified interpretations on this vehicle.
+            for slot in 1..=4 {
+                additional_read(&mut trace, &mut exchange, Read::Sensor(slot), format!("Sensor slot {slot}"))?;
+                additional_read(&mut trace, &mut exchange, Read::SensorDiagnostic(slot), format!("Slot {slot} diagnostics"))?;
+            }
+            additional_read(&mut trace, &mut exchange, Read::TroubleCodes, "Module trouble codes".into())?;
+        }
         Ok(())
     })();
     trace.outcome = if trace.candidate_pressures_psi.is_some() {
-        let mut message = "Live candidate pressure bytes received; module identity and Compass layout remain unverified.".to_owned();
+        let mut message = if trace.module_part_number.is_some() {
+            "Live candidate pressure bytes received; captured module variant recognized.".to_owned()
+        } else {
+            "Live candidate pressure bytes received; module identity and Compass layout remain unverified.".to_owned()
+        };
+        if !trace.additional_reads.is_empty() {
+            let decoded = trace.additional_reads.iter().filter(|r| r.observation.is_some()).count();
+            message.push_str(&format!(" {decoded}/{} additional reads decoded.", trace.additional_reads.len()));
+        }
         if let Err(e) = result { message.push_str(&format!(" Additional scan stopped: {e:?}.")); }
         message
     } else {
@@ -440,6 +526,63 @@ mod live_scan_tests {
         assert!(trace.reconnect_required);
         assert!(trace.candidate_pressures_psi.is_some());
     }
+    const CAPTURED_IDENT: &str = "500 10 16 5A 87 03 64 82 56\r500 21 FF 36 0E 32 05 01 30\r500 22 35 30 32 36 32 31 38\r500 23 41 51 00 00 00 00 00\r";
+
+    #[test]
+    fn captured_module_enables_only_allowlisted_additional_reads() {
+        let trace = run_live_scan(|cmd, raw| {
+            raw.extend_from_slice(match cmd {
+                IDENTIFICATION_REQUEST => CAPTURED_IDENT,
+                PRESSURE_REQUEST => "500 06 61 3B 21 22 22 21 00\r",
+                "0221200000000000" => "500 06 61 20 21 55 01 A3 00\r",
+                "0221250000000000" => "500 04 61 25 00 00 00 00 00\r",
+                "0221210000000000" => "500 03 7F 21 31 00 00 00 00\r",
+                "041800FF00000000" => "500 02 58 00 00 00 00 00 00\r",
+                _ if cmd.starts_with("0221") => "NO DATA\r",
+                _ => response(cmd),
+            }.as_bytes()); Ok(())
+        });
+        assert_eq!(trace.module_part_number.as_deref(), Some(CAPTURED_PART));
+        assert_eq!(trace.additional_reads.len(), 9);
+        assert_eq!(trace.additional_reads.iter().filter(|r| r.observation.is_some()).count(), 3);
+        assert!(!trace.reconnect_required, "{}", trace.outcome);
+        assert_eq!(trace.candidate_pressures_psi, Some([33,34,34,33]));
+        let commands: Vec<_> = trace.entries.iter().filter(|e| !e.command.starts_with("AT")).map(|e| e.command.as_str()).collect();
+        assert_eq!(commands, [PRESSURE_REQUEST, IDENTIFICATION_REQUEST,
+            "0221200000000000","0221250000000000","0221210000000000","0221260000000000",
+            "0221220000000000","0221270000000000","0221230000000000","0221280000000000",
+            "041800FF00000000","0100"]);
+    }
+
+    #[test]
+    fn unknown_or_incomplete_identification_skips_additional_reads() {
+        for ident in ["500 04 5A 87 41 42 EE EE EE\r",
+            "500 10 16 5A 87 03 64 82 56\r"] {
+            let trace = run_live_scan(|cmd, raw| {
+                raw.extend_from_slice(if cmd == IDENTIFICATION_REQUEST { ident } else { response(cmd) }.as_bytes());
+                Ok(())
+            });
+            assert!(trace.additional_reads.is_empty());
+            assert!(trace.module_part_number.is_none());
+            assert!(!trace.reconnect_required);
+        }
+    }
+
+    #[test]
+    fn pending_extra_response_stops_sequence_and_keeps_pressures() {
+        let trace = run_live_scan(|cmd, raw| {
+            raw.extend_from_slice(match cmd {
+                IDENTIFICATION_REQUEST => CAPTURED_IDENT,
+                "0221200000000000" => "500 03 7F 21 78 00 00 00 00\r",
+                _ => response(cmd),
+            }.as_bytes()); Ok(())
+        });
+        assert_eq!(trace.additional_reads.len(),1);
+        assert!(trace.additional_reads[0].observation.is_none());
+        assert!(trace.candidate_pressures_psi.is_some());
+        assert!(!trace.entries.iter().any(|e| e.command == "041800FF00000000"));
+    }
+
     #[test]
     fn unsupported_protocol_never_sends_vehicle_request() {
         let trace = run_live_scan(|cmd, raw| {

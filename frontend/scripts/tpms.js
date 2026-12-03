@@ -7,6 +7,13 @@ const copy = byId("tpms-probe-copy");
 const output = byId("tpms-probe-output");
 const status = byId("tpms-probe-status");
 const slots = byId("tpms-slots");
+const moduleInfo = byId("tpms-module");
+const faults = byId("tpms-faults");
+function clearResults() {
+  slots.replaceChildren();
+  moduleInfo.textContent = "";
+  faults.textContent = "Module trouble codes: not read.";
+}
 let connection = null;
 let supported = false;
 let busy = false;
@@ -19,7 +26,7 @@ function update() {
 function clearVehicle() {
   supported = false;
   confirm.checked = false;
-  slots.replaceChildren();
+  clearResults();
   byId("tpms-vehicle").textContent = "Waiting for vehicle identification";
 }
 listen("connection-status", ({ payload }) => {
@@ -51,7 +58,7 @@ run.addEventListener("click", async () => {
   if (run.disabled) return;
   const started = generation;
   busy = true;
-  slots.replaceChildren();
+  clearResults();
   output.value = "";
   status.textContent = "Reading TPMS and restoring ordinary OBD-II communication…";
   update();
@@ -66,12 +73,24 @@ run.addEventListener("click", async () => {
       trace.identification.complete ? "Complete reply" : "Incomplete reply");
     if (trace.decodeError) lines.push("Decoder: " + trace.decodeError);
     if (trace.observation) lines.push(JSON.stringify(trace.observation, null, 2));
+    for (const read of trace.additionalReads ?? []) {
+      lines.push(read.operation + ": " + (read.error ?? JSON.stringify(read.observation, null, 2)));
+    }
     lines.push(trace.outcome);
     output.value = lines.join("\n");
     status.textContent = trace.outcome;
     // Retain historical transcript after a disconnect, but never attach
     // measurements to a changed vehicle connection.
     if (started === generation && !trace.reconnectRequired && trace.candidatePressuresPsi) {
+      if (trace.modulePartNumber) moduleInfo.textContent = "Module part number: " + trace.modulePartNumber;
+      const reads = trace.additionalReads ?? [];
+      const faultRead = reads.find(r => r.operation === "Module trouble codes");
+      if (faultRead?.observation?.result?.kind === "faults") {
+        const codes = faultRead.observation.result.data;
+        faults.textContent = codes.length ? "Candidate module trouble codes: " + codes.map(f =>
+          f.code + " (status 0x" + f.rawStatus.toString(16).toUpperCase().padStart(2,"0") + ")").join(" · ") :
+          "Module returned zero fault records (reference decoding).";
+      } else if (faultRead) faults.textContent = "Module trouble codes: unavailable (" + faultRead.error + ")";
       trace.candidatePressuresPsi.forEach((psi, i) => {
         const tile = document.createElement("div");
         tile.className = "tpms-slot";
@@ -81,6 +100,17 @@ run.addEventListener("click", async () => {
         value.className = "tpms-value";
         value.textContent = psi + " candidate PSI · " + (psi * 6.894757293168).toFixed(1) + " kPa";
         tile.append(title, value);
+        const sample = reads.find(r => r.operation === "Sensor slot " + (i + 1))?.observation?.result?.data?.[0];
+        const diagnostic = reads.find(r => r.operation === "Slot " + (i + 1) + " diagnostics")?.observation?.result?.data?.[0];
+        const extra = document.createElement("p");
+        extra.textContent = "Temperature (candidate): " + (sample?.candidateTemperatureC == null ? "Unavailable" : sample.candidateTemperatureC + " °C");
+        tile.append(extra);
+        if (sample?.rawStatus != null || diagnostic?.rawWarningBits != null) {
+          const raw = document.createElement("p");
+          const hex = n => n == null ? "unavailable" : "0x" + n.toString(16).toUpperCase().padStart(2,"0");
+          raw.textContent = "Raw status: " + hex(sample?.rawStatus) + " · Fault: " + hex(diagnostic?.rawFaultBits) + " · Warning: " + hex(diagnostic?.rawWarningBits);
+          tile.append(raw);
+        }
         slots.append(tile);
       });
     }
