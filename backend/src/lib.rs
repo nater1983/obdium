@@ -1,5 +1,6 @@
 mod cmd;
 pub mod ai_providers;
+pub mod diagnostics;
 pub mod dicts;
 pub mod explain;
 pub mod mcp;

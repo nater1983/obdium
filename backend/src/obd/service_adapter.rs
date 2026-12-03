@@ -1,7 +1,7 @@
 //! Read-only service access to the existing adapter.
 
 use super::OBD;
-use crate::service::tpms::transport::{inspect_port, AdapterIdentity, TransportError};
+use crate::diagnostics::transport::{inspect_port, AdapterIdentity, TransportError};
 
 impl OBD {
     pub(crate) fn inspect_service_adapter(&mut self) -> Result<AdapterIdentity, TransportError> {

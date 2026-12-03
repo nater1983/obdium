@@ -4,7 +4,8 @@
 pub mod manufacturers;
 mod profiles;
 pub mod protocol;
-pub mod transport;
+// Preserve the original public import path while sharing the implementation.
+pub use crate::diagnostics::transport;
 
 pub use profiles::{identify_target, TpmsTarget};
 

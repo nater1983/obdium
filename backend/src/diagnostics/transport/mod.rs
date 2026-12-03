@@ -1,5 +1,5 @@
-//! Phase 3a: exclusive read-only adapter inspection. No ECU requests,
-//! protocol selection or CAN addressing changes are performed live.
+//! Shared exclusive adapter inspection and offline CAN configuration planning.
+//! No ECU requests, protocol selection or CAN addressing changes are performed live.
 
 // Offline configuration transaction foundation; production wiring is deferred.
 #[allow(dead_code)]
