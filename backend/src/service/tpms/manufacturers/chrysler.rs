@@ -1,9 +1,8 @@
 //! Offline decoder for the recorded 2005 Jeep Grand Cherokee WH 3.0 CRD WCM.
 //! Reference: latonita/jeep-canbus, see docs/tpms-development.md.
 //! The Compass is an explicit experimental read-only candidate, not verified.
-//! This module
-//! consumes already reassembled PDUs, never sends traffic, and does not
-//! infer sensor identifiers, wheel positions, temperature or pairing state.
+//! Consumes reassembled PDUs and never sends traffic. Candidate field
+//! interpretations remain separate from raw observations.
 
 use super::super::{protocol::{read_response, ProtocolError}, TpmsTarget};
 
@@ -83,6 +82,8 @@ pub struct SensorSample {
     pub pressure: PressureSample,
     /// Not a validated temperature, sensor ID, or status interpretation.
     pub unclassified: [u8; 3],
+    /// Optional seventh PDU byte, retained without interpretation.
+    pub extra_byte: Option<u8>,
 }
 
 pub fn decode_sensor(
@@ -96,11 +97,90 @@ pub fn decode_sensor(
     if !(1..=5).contains(&slot) {
         return Err(ProtocolError::InvalidSlot);
     }
-    let data: [u8; 4] = read_response(pdu, 0x21, 0x1f + slot)?
-        .try_into().map_err(|_| ProtocolError::InvalidLength)?;
+    let data = read_response(pdu, 0x21, 0x1f + slot)?;
+    if !matches!(data.len(), 4 | 5) {
+        return Err(ProtocolError::InvalidLength);
+    }
     Ok(SensorSample {
         pressure: PressureSample { slot, raw_psi: data[0] },
         unclassified: [data[1], data[2], data[3]],
+        extra_byte: data.get(4).copied(),
+    })
+}
+
+/// Unverified interpretations from the Hiworld reference. These values
+/// do not establish sensor health or presence, especially on Compass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CandidateSensorFields {
+    pub temperature_raw: u8,
+    pub temperature_c: Option<i16>,
+    pub battery_status_bits: u8,
+    pub transmission_trigger_bits: u8,
+    pub sensor_state_bits: u8,
+}
+
+impl SensorSample {
+    /// Preserve raw bytes. The reference is inconsistent about temperature
+    /// validation and individual pressure offset; prefer 21 3B for pressure.
+    pub fn candidate_fields(self) -> CandidateSensorFields {
+        let temperature_raw = self.unclassified[0];
+        let status = self.unclassified[2];
+        CandidateSensorFields {
+            temperature_raw,
+            temperature_c: if temperature_raw == 0xff {
+                None
+            } else {
+                Some(i16::from(temperature_raw) - 50)
+            },
+            battery_status_bits: (status >> 2) & 3,
+            transmission_trigger_bits: (status >> 4) & 3,
+            sensor_state_bits: (status >> 6) & 3,
+        }
+    }
+}
+
+impl CandidateSensorFields {
+    pub fn battery_low_candidate(self) -> bool {
+        self.battery_status_bits == 1
+    }
+
+    /// A transmission trigger, not proof of a current leak.
+    pub fn pressure_loss_trigger_candidate(self) -> bool {
+        self.transmission_trigger_bits == 2
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SensorDiagnostic {
+    pub slot: u8,
+    pub raw_fault_bits: u8,
+    pub raw_warning_bits: u8,
+}
+
+impl SensorDiagnostic {
+    /// Vendor database interpretation, not confirmed by a warning-state capture.
+    pub fn low_pressure_warning_candidate(self) -> bool {
+        self.raw_warning_bits & 1 != 0
+    }
+}
+
+pub fn decode_sensor_diagnostic(
+    target: TpmsTarget,
+    mode: ReadMode,
+    sender: u32,
+    slot: u8,
+    pdu: &[u8],
+) -> Result<SensorDiagnostic, ProtocolError> {
+    check_reference(target, mode, sender)?;
+    if !(1..=4).contains(&slot) {
+        return Err(ProtocolError::InvalidSlot);
+    }
+    let bytes: [u8; 2] = read_response(pdu, 0x21, 0x24 + slot)?
+        .try_into().map_err(|_| ProtocolError::InvalidLength)?;
+    Ok(SensorDiagnostic {
+        slot,
+        raw_fault_bits: bytes[0],
+        raw_warning_bits: bytes[1],
     })
 }
 
@@ -169,6 +249,52 @@ mod tests {
         let spare = decode_sensor(TARGET, ReadMode::ReferenceOnly, RX, 5, &[0x61, 0x24, 7, 0x4c, 1, 0x83]).unwrap();
         assert_eq!(spare.pressure.raw_psi, 7);
         assert_eq!(spare.pressure.slot, 5);
+    }
+
+    #[test]
+    fn both_sensor_lengths_preserve_raw_data() {
+        use super::super::super::protocol::normal_single_frame;
+        let frame = [7, 0x61, 0x20, 0x20, 0x5a, 0, 0x14, 0x91];
+        let pdu = normal_single_frame(RX, RX, &frame).unwrap();
+        let full = decode_sensor(TARGET, ReadMode::ReferenceOnly, RX, 1, pdu).unwrap();
+        assert_eq!(full.extra_byte, Some(0x91));
+        let short = decode_sensor(TARGET, ReadMode::ReferenceOnly, RX, 1, &pdu[..6]).unwrap();
+        assert_eq!(short.extra_byte, None);
+        assert_eq!(short.unclassified, full.unclassified);
+        assert_eq!(decode_sensor(TARGET, ReadMode::ReferenceOnly, RX, 1, &pdu[..5]),
+            Err(ProtocolError::InvalidLength));
+        assert_eq!(decode_sensor(TARGET, ReadMode::ReferenceOnly, RX, 1,
+            &[0x61, 0x20, 1, 2, 3, 4, 5, 6]), Err(ProtocolError::InvalidLength));
+    }
+
+    #[test]
+    fn candidate_fields_preserve_low_pressure_and_unknown_temperature() {
+        let sample = decode_sensor(TARGET, ReadMode::ReferenceOnly, RX, 1,
+            &[0x61, 0x20, 0x20, 0x5a, 0, 0xa4, 0]).unwrap();
+        let fields = sample.candidate_fields();
+        assert_eq!(fields.temperature_c, Some(40));
+        assert!(fields.battery_low_candidate());
+        assert!(fields.pressure_loss_trigger_candidate());
+        assert_eq!(fields.sensor_state_bits, 2);
+        let low = decode_sensor(TARGET, ReadMode::ReferenceOnly, RX, 1,
+            &[0x61, 0x20, 5, 0xff, 0, 0]).unwrap();
+        assert_eq!(low.candidate_fields().temperature_c, None);
+        assert_eq!(low.pressure.raw_psi, 5);
+    }
+
+    #[test]
+    fn diagnostic_warning_preserves_raw_bits() {
+        let sample = decode_sensor_diagnostic(TARGET, ReadMode::ReferenceOnly, RX, 1,
+            &[0x61, 0x25, 0x80, 0x81]).unwrap();
+        assert_eq!(sample.raw_fault_bits, 0x80);
+        assert_eq!(sample.raw_warning_bits, 0x81);
+        assert!(sample.low_pressure_warning_candidate());
+        assert_eq!(decode_sensor_diagnostic(TARGET, ReadMode::ReferenceOnly, RX, 2,
+            &[0x61, 0x25, 0, 1]), Err(ProtocolError::UnexpectedResponse));
+        assert_eq!(decode_sensor_diagnostic(TARGET, ReadMode::ReferenceOnly, RX, 5,
+            &[0x61, 0x29, 0, 1]), Err(ProtocolError::InvalidSlot));
+        assert_eq!(decode_sensor_diagnostic(TARGET, ReadMode::ReferenceOnly, RX, 1,
+            &[0x61, 0x25, 0]), Err(ProtocolError::InvalidLength));
     }
 
     #[test]
