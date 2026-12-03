@@ -9,6 +9,7 @@ mod pid;
 mod replay;
 mod response;
 pub mod scalar;
+pub mod service;
 pub mod vin;
 
 use std::sync::atomic::AtomicUsize;
