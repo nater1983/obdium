@@ -1,196 +1,93 @@
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
-const byId = (id) => document.getElementById(id);
-const profile = byId("tpms-profile");
-const previewButton = byId("tpms-preview");
-const resetButton = byId("tpms-reset");
-const inspectButton = byId("tpms-inspect");
+const byId = id => document.getElementById(id);
+const run = byId("tpms-probe-run");
+const confirm = byId("tpms-probe-confirm");
+const copy = byId("tpms-probe-copy");
+const output = byId("tpms-probe-output");
+const status = byId("tpms-probe-status");
 const slots = byId("tpms-slots");
-const previewStatus = byId("tpms-preview-status");
-const adapterStatus = byId("tpms-adapter-status");
-let previewGeneration = 0;
-let inspectionGeneration = 0;
-let inspecting = false;
 let connection = null;
-
-function clearPreview() {
-  ++previewGeneration;
+let supported = false;
+let busy = false;
+let generation = 0;
+function update() {
+  run.disabled = busy || !connection || connection === "DEMO MODE" || !supported || !confirm.checked;
+  confirm.disabled = busy;
+  copy.disabled = busy || !output.value;
+}
+function clearVehicle() {
+  supported = false;
+  confirm.checked = false;
   slots.replaceChildren();
-  previewStatus.textContent = "No reference data loaded.";
-  byId("tpms-faults").textContent = "No reference data loaded.";
-  byId("tpms-capability").textContent = "Live transport unverified; writes disabled.";
-  previewButton.disabled = false;
-}
-profile.addEventListener("change", clearPreview);
-resetButton.addEventListener("click", clearPreview);
-
-function addText(parent, tag, value, className) {
-  const element = document.createElement(tag);
-  element.textContent = value;
-  if (className) element.className = className;
-  parent.append(element);
-}
-function renderSlot(sample) {
-  const tile = document.createElement("div");
-  tile.className = "tpms-slot";
-  addText(tile, "h3", "Sensor slot " + sample.slot);
-  addText(tile, "p", sample.pressurePsi == null ? "Pressure: unavailable" :
-    sample.pressurePsi + " PSI · " + sample.pressureKpa.toFixed(1) + " kPa", "tpms-value");
-  addText(tile, "p", "Sensor ID: " + (sample.sensorId ?? "Unavailable"));
-  addText(tile, "p", "Temperature (candidate): " + (sample.candidateTemperatureC == null ?
-    "Unavailable" : sample.candidateTemperatureC + " °C"));
-  addText(tile, "p", sample.candidateStatus ?? "Status: unavailable", "tpms-muted");
-  slots.append(tile);
-}
-previewButton.addEventListener("click", async () => {
-  clearPreview();
-  const generation = previewGeneration;
-  previewButton.disabled = true;
-  previewStatus.textContent = "Decoding offline reference…";
-  try {
-    const data = await invoke("tpms_preview", { profile: profile.value });
-    if (generation !== previewGeneration) return;
-    previewStatus.textContent = data.source + " Module: " + data.module;
-    data.slots.forEach(renderSlot);
-    byId("tpms-faults").textContent = data.faultsAvailable ?
-      (data.faults.join(" · ") || "No faults in reference reply") : "Unavailable in this reference";
-    byId("tpms-capability").textContent = "Backend: " + data.liveRead + " / " + data.liveWrite;
-  } catch (error) {
-    if (generation === previewGeneration) {
-      slots.replaceChildren();
-      previewStatus.textContent = "Offline preview failed: " + String(error);
-      byId("tpms-faults").textContent = "Unavailable";
-    }
-  } finally {
-    if (generation === previewGeneration) previewButton.disabled = false;
-  }
-});
-
-function updateInspectButton() {
-  inspectButton.disabled = inspecting || !connection || connection === "DEMO MODE";
+  byId("tpms-vehicle").textContent = "Waiting for vehicle identification";
 }
 listen("connection-status", ({ payload }) => {
-  const next = payload.connected ? (payload.serialPort || null) : null;
-  if (next !== connection || !payload.connected) {
-    ++inspectionGeneration;
-    adapterStatus.textContent = "Adapter inspection has not been requested.";
-    byId("tpms-vehicle").textContent = "Connected vehicle identity: unknown";
+  const next = payload.connected ? payload.serialPort || null : null;
+  if (next !== connection) {
+    ++generation;
+    clearVehicle();
+    if (!busy) status.textContent = next ? "Waiting for vehicle identification." : "Connect normally to begin.";
   }
   connection = next;
-  byId("tpms-connection").textContent = connection ?
-    "Adapter: " + connection + (payload.vehicleResponding === false ? " (vehicle not responding)" : "") :
-    "Not connected";
-  updateInspectButton();
+  byId("tpms-connection").textContent = next ? "Adapter: " + next : "Not connected";
+  update();
 });
 listen("vehicle-details", ({ payload }) => {
   if (!connection || connection === "DEMO MODE") return;
-  byId("tpms-vehicle").textContent = "Decoded vehicle: " +
-    [payload.year, payload.make, payload.model].filter(Boolean).join(" ") +
-    " (not verified for TPMS)";
+  const make = String(payload.make || "").trim().toLowerCase();
+  const model = String(payload.model || "").trim().toLowerCase();
+  supported = make === "jeep" && model === "compass" && Number(payload.year) === 2014;
+  byId("tpms-vehicle").textContent = [payload.year,payload.make,payload.model].filter(Boolean).join(" ");
+  if (!busy) status.textContent = supported ? "Ready for read-only TPMS scan." : "No supported live TPMS route for this vehicle.";
+  update();
 });
-inspectButton.addEventListener("click", async () => {
-  if (inspectButton.disabled) return;
-  const generation = ++inspectionGeneration;
-  inspecting = true;
-  updateInspectButton();
-  adapterStatus.textContent = "Inspecting adapter (ATI / ATDPN)…";
+confirm.addEventListener("change", update);
+copy.addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(output.value); }
+  catch (_) { output.closest("details").open = true; output.focus(); output.select(); }
+});
+run.addEventListener("click", async () => {
+  if (run.disabled) return;
+  const started = generation;
+  busy = true;
+  slots.replaceChildren();
+  output.value = "";
+  status.textContent = "Reading TPMS and restoring ordinary OBD-II communication…";
+  update();
   try {
-    const result = await invoke("tpms_inspect_adapter");
-    if (generation !== inspectionGeneration) return;
-    adapterStatus.textContent = result.version + " · Protocol " +
-      result.protocol.toString(16).toUpperCase() +
-      (result.automatic ? " (automatic)" : " (fixed)") +
-      " · Module access not verified";
-  } catch (error) {
-    if (generation === inspectionGeneration) {
-      adapterStatus.textContent = "Inspection failed: " + String(error) +
-        ". If busy, retry when polling is idle.";
-    }
-  } finally {
-    inspecting = false;
-    updateInspectButton();
-  }
-});
-
-
-// Historical live transcript: never merge into the offline preview.
-const probeConfirm = byId("tpms-probe-confirm");
-const probeKind = byId("tpms-probe-kind");
-const probeRun = byId("tpms-probe-run");
-const probeClear = byId("tpms-probe-clear");
-const probeCopy = byId("tpms-probe-copy");
-const probeOutput = byId("tpms-probe-output");
-const probeStatus = byId("tpms-probe-status");
-let probeBusy = false;
-let fixedProtocol = null;
-
-function updateProbeButton() {
-  probeRun.disabled = probeBusy || !probeConfirm.checked || !connection ||
-    connection === "DEMO MODE" || fixedProtocol !== 6;
-  probeKind.disabled = probeBusy;
-  probeClear.disabled = probeBusy;
-  probeCopy.disabled = probeBusy || !probeOutput.value;
-}
-probeConfirm.addEventListener("change", updateProbeButton);
-listen("connection-status", ({ payload }) => {
-  fixedProtocol = payload.connected ? Number(payload.protocol) : null;
-  if (!payload.connected) probeConfirm.checked = false;
-  updateProbeButton();
-});
-probeClear.addEventListener("click", () => {
-  probeOutput.value = "";
-  probeStatus.textContent = "No live trace captured.";
-  updateProbeButton();
-});
-probeCopy.addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText(probeOutput.value);
-    probeStatus.textContent = "Trace copied. Reconnect normally if disconnected.";
-  } catch (_) {
-    probeOutput.focus();
-    probeOutput.select();
-    probeStatus.textContent = "Select and copy the trace with Ctrl+C.";
-  }
-});
-probeRun.addEventListener("click", async () => {
-  if (probeRun.disabled) return;
-  probeBusy = true;
-  const port = connection;
-  updateProbeButton();
-  probeOutput.value = "";
-  probeStatus.textContent = "Running one-shot experimental read. Do not drive.";
-  try {
-    const trace = await invoke("tpms_probe_compass", { confirmed: probeConfirm.checked, probe: probeKind.value });
-    const lines = ["LIVE EXPERIMENTAL CAPTURE (not verified TPMS)", "Adapter: " + port,
-      "Probe: " + trace.probe, "Protocol: " + (trace.protocol ?? "unverified"), ""];
+    const trace = await invoke("tpms_scan_live", { confirmed: confirm.checked });
+    const lines = ["Live TPMS candidate scan", "Protocol: " + (trace.protocol ?? "unknown"), ""];
     for (const entry of trace.entries) {
-      lines.push("> " + entry.command, entry.response.replaceAll("\r", "\n") || "(empty reply)");
-      lines.push(entry.complete ? "[prompt received]" : "[incomplete: " + entry.error + "]", "");
+      lines.push("> " + entry.command, entry.response.replaceAll("\r", "\n") || "(empty)",
+        entry.complete ? "[prompt received]" : "[incomplete: " + entry.error + "]", "");
     }
-    if (trace.identification) {
-      const id = trace.identification;
-      lines.push("Identification response (WCM identity unverified): " + id.capturedPduHex,
-        "Declared PDU length: " + id.declaredPduLength + " bytes",
-        "Captured frames: " + id.frameCount,
-        id.complete ? "Complete ISO-TP response" : "Incomplete ISO-TP response — not verified.");
+    if (trace.identification) lines.push("Identification: " + trace.identification.capturedPduHex,
+      trace.identification.complete ? "Complete reply" : "Incomplete reply");
+    if (trace.decodeError) lines.push("Decoder: " + trace.decodeError);
+    if (trace.observation) lines.push(JSON.stringify(trace.observation, null, 2));
+    lines.push(trace.outcome);
+    output.value = lines.join("\n");
+    status.textContent = trace.outcome;
+    // Retain historical transcript after a disconnect, but never attach
+    // measurements to a changed vehicle connection.
+    if (started === generation && !trace.reconnectRequired && trace.candidatePressuresPsi) {
+      trace.candidatePressuresPsi.forEach((psi, i) => {
+        const tile = document.createElement("div");
+        tile.className = "tpms-slot";
+        const title = document.createElement("h3");
+        title.textContent = "Sensor slot " + (i + 1);
+        const value = document.createElement("p");
+        value.className = "tpms-value";
+        value.textContent = psi + " candidate PSI · " + (psi * 6.894757293168).toFixed(1) + " kPa";
+        tile.append(title, value);
+        slots.append(tile);
+      });
     }
-    if (trace.candidatePressuresPsi) {
-      lines.push("Candidate reference-layout pressure bytes (PSI): " + trace.candidatePressuresPsi.join(", "),
-        "Not verified for this vehicle; compare with a gauge.");
-    }
-    if (trace.observation) {
-      lines.push("Generic reference observation (NOT verified):",
-        JSON.stringify(trace.observation, null, 2));
-    }
-    if (trace.decodeError) lines.push("Generic decoder: " + trace.decodeError);
-    lines.push(trace.outcome, "Reconnect normally before resuming diagnostics.");
-    probeOutput.value = lines.join("\n");
-    probeStatus.textContent = trace.outcome + " Reconnect normally.";
   } catch (error) {
-    probeStatus.textContent = "Probe unavailable: " + String(error) + ". If disconnected, reconnect normally.";
+    status.textContent = "Scan failed: " + String(error);
   } finally {
-    probeBusy = false;
-    probeConfirm.checked = false;
-    updateProbeButton();
+    busy = false;
+    update();
   }
 });

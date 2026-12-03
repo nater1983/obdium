@@ -657,84 +657,24 @@
       <div id="view-tpms" class="screen" style="display: none">
         <div class="screen-label">TPMS SERVICE</div>
         <div class="tpms-scroll">
-          <p class="tpms-notice">Development preview — experimental live traces only; verified TPMS communication is not enabled.
-            Reference readings are not measurements from the connected vehicle.</p>
           <section class="tpms-panel">
-            <h2>Adapter and vehicle</h2>
+            <h2>Live tire pressures</h2>
             <p id="tpms-connection">Not connected</p>
-            <p id="tpms-vehicle">Connected vehicle identity: unknown</p>
-            <div class="button-row tpms-actions">
-              <button id="tpms-inspect" class="btn" disabled>INSPECT ADAPTER</button>
-            </div>
-            <p id="tpms-adapter-status" role="status" aria-live="polite">Adapter inspection has not been requested.</p>
-            <p class="tpms-muted">Inspection reads adapter identity and protocol only. On an uncertain serial reply,
-              the backend may disconnect. It does not detect the WCM or change CAN settings.</p>
-          </section>
-          <section class="tpms-panel">
-            <h2>Experimental live Compass trace</h2>
-            <p>One read-only reference request per capture (0x600 / 0x500). Compass address and layout are not confirmed.
-              Select fixed CAN protocol 6 (11-bit, 500 kbps diagnostic CAN) when connecting. This probe does not select a different bus.
-              Start with identification; supported adapters use automatic flow control to collect multi-frame responses. Incomplete or malformed replies remain unverified. Reconnect before selecting pressure.
-              It resets adapter settings and closes the connection afterwards; reconnect normally before ordinary diagnostics.</p>
-            <label for="tpms-probe-kind">Experimental request</label>
-            <select id="tpms-probe-kind">
-              <option value="identification">Module identification (1A 87)</option>
-              <option value="pressure">Candidate tire pressures (21 3B)</option>
-              <option value="sensor-1">Candidate sensor slot 1</option>
-              <option value="sensor-2">Candidate sensor slot 2</option>
-              <option value="sensor-3">Candidate sensor slot 3</option>
-              <option value="sensor-4">Candidate sensor slot 4</option>
-              <option value="sensor-5">Candidate sensor slot 5</option>
-              <option value="status-1">Candidate slot 1 diagnostics</option>
-              <option value="status-2">Candidate slot 2 diagnostics</option>
-              <option value="status-3">Candidate slot 3 diagnostics</option>
-              <option value="status-4">Candidate slot 4 diagnostics</option>
-              <option value="faults">Candidate module trouble codes (read only)</option>
-            </select>
+            <p id="tpms-vehicle">Waiting for vehicle identification</p>
+            <p class="tpms-muted">Read-only candidate support for the 2014 Jeep Compass. No wireless hardware required. No registration or clearing.</p>
             <label class="tpms-probe-confirm"><input type="checkbox" id="tpms-probe-confirm" />
-              I confirm this is a parked 2014 Jeep Compass with ignition on, engine off, and accept disconnecting after the probe.</label>
+              Vehicle parked, ignition on, engine off.</label>
             <div class="button-row tpms-actions">
-              <button id="tpms-probe-run" class="btn" disabled>READ EXPERIMENTAL TRACE</button>
-              <button id="tpms-probe-clear" class="btn">CLEAR TRACE</button>
+              <button id="tpms-probe-run" class="btn" disabled>SCAN TPMS</button>
               <button id="tpms-probe-copy" class="btn" disabled>COPY TRACE</button>
             </div>
-            <p id="tpms-probe-status" role="status" aria-live="polite">No live trace captured.</p>
-            <textarea id="tpms-probe-output" readonly rows="12" aria-label="Recorded adapter request and response transcript"></textarea>
-            <p class="tpms-muted">Recorded adapter replies, not a complete CAN bus capture. Candidate pressures are not verified measurements.
-              No registration, clearing, reset of the WCM or relearn command is sent.</p>
-          </section>
-          <section class="tpms-panel">
-            <h2>Offline decoder test</h2>
-            <label for="tpms-profile">Reference profile (does not select a live ECU)</label>
-            <select id="tpms-profile">
-              <option value="compass">2014 Jeep Compass — experimental</option>
-              <option value="grand-cherokee">2005 Jeep Grand Cherokee — reference</option>
-              <option value="toyota-chr">2023 Toyota C-HR — reference</option>
-              <option value="toyota-corolla">2022 Toyota Corolla — reference</option>
-            </select>
-            <div class="button-row tpms-actions">
-              <button id="tpms-preview" class="btn">LOAD OFFLINE PREVIEW</button>
-              <button id="tpms-reset" class="btn">CLEAR PREVIEW</button>
-            </div>
-            <p id="tpms-preview-status" role="status" aria-live="polite">No reference data loaded.</p>
+            <p id="tpms-probe-status" role="status" aria-live="polite">Connect normally to begin.</p>
             <div id="tpms-slots" class="tpms-slots"></div>
-            <h3>Reference module faults</h3>
-            <p id="tpms-faults">No reference data loaded.</p>
-            <p class="tpms-muted">Slot numbers are not verified wheel positions. Candidate temperature and status
-              interpretations are unverified. A missing value is not a healthy sensor.</p>
-          </section>
-          <section class="tpms-panel">
-            <h2>Live operations</h2>
-            <p id="tpms-capability">Live transport unverified; writes disabled.</p>
-            <div class="button-row tpms-actions">
-              <button class="btn" disabled>DETECT MODULE</button>
-              <button class="btn" disabled>READ SENSORS</button>
-              <button class="btn" disabled>READ TPMS DTCS</button>
-              <button class="btn" disabled>CLEAR TPMS DTCS</button>
-              <button class="btn" disabled>REGISTER IDS</button>
-              <button class="btn" disabled>RELEARN</button>
-            </div>
-            <p class="tpms-muted">These operations will be enabled only after transport and vehicle-specific validation.</p>
+            <p class="tpms-muted">Candidate readings are not verified tire measurements or mapped wheel positions. Check actual pressure with a gauge.</p>
+            <details>
+              <summary>Live diagnostic transcript</summary>
+              <textarea id="tpms-probe-output" readonly rows="12" aria-label="Recorded adapter request and response transcript"></textarea>
+            </details>
           </section>
         </div>
       </div>

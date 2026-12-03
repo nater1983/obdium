@@ -259,6 +259,7 @@ pub struct OBD {
     elm_version: Option<String>,
     freeze_frame_query: bool,
     protocol: u8,
+    tpms_target: Option<crate::service::tpms::TpmsTarget>,
 
     pub(crate) requests_path: String,
     pub(crate) record_requests: bool,
@@ -428,6 +429,7 @@ impl OBD {
     }
 
     pub fn disconnect(&mut self) {
+        self.tpms_target = None;
         if let Some(connection) = self.connection.take() {
             drop(connection);
             self.connection = None;
@@ -1115,6 +1117,11 @@ impl OBD {
         }
 
         response.formatted_response.ok_or(Error::InvalidResponse)
+    }
+
+    /// Cache the decoded identity on this connection only.
+    pub fn set_tpms_vehicle(&mut self, make: &str, model: &str, year: Option<i32>) {
+        self.tpms_target = year.and_then(|y| crate::service::tpms::identify_target(make, model, y));
     }
 
     pub fn get_protocol_number(&self) -> u8 {

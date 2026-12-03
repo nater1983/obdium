@@ -233,6 +233,224 @@ pub(crate) fn probe_port(port: &mut dyn SerialPort, kind: ProbeKind) -> Result<P
     }))
 }
 
+
+/// One user-initiated scan on the active connection. No arbitrary bus scan.
+pub fn scan_live(obd: &Mutex<OBD>) -> Result<ProbeTrace, String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    if RUNNING.swap(true, Ordering::AcqRel) {
+        return Err("TPMS scan already running".into());
+    }
+    struct ScanGuard;
+    impl Drop for ScanGuard {
+        fn drop(&mut self) { RUNNING.store(false, Ordering::Release); }
+    }
+    let _running = ScanGuard;
+    let _pause = PollPause::new(&PAUSE_OBD_COUNT);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    let mut guard = loop {
+        match obd.try_lock() {
+            Ok(g) => break g,
+            Err(TryLockError::WouldBlock) if std::time::Instant::now() < deadline =>
+                std::thread::sleep(std::time::Duration::from_millis(25)),
+            Err(e) => return Err(format!("Adapter unavailable: {e:?}")),
+        }
+    };
+    guard.scan_tpms_adapter()
+}
+
+fn expect_ok<F>(trace: &mut ProbeTrace, exchange: &mut F, command: &str) -> Result<(), TransportError>
+where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
+    let response = query(trace, exchange, command)?;
+    if reply_line(&response, command)? != "OK" { return Err(TransportError::UnexpectedReply); }
+    Ok(())
+}
+
+fn restore_dashboard<F>(trace: &mut ProbeTrace, exchange: &mut F, automatic: bool) -> Result<(), TransportError>
+where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
+    // Re-establish OBDium's normal configuration, not arbitrary custom
+    // terminal settings. Try Protocol does not save a new protocol.
+    expect_ok(trace, exchange, "ATD")?;
+    expect_ok(trace, exchange, if automatic { "ATTPA6" } else { "ATTP6" })?;
+    for command in ["ATE0", "ATL0", "ATH1", "ATS1", "ATD0", "ATCEA", "ATR1",
+        "ATCAF1", "ATCFC1", "ATFCSM0", "ATSH7DF", "ATCRA", "ATAT1", "ATNL"] {
+        expect_ok(trace, exchange, command)?;
+    }
+    let reply = query(trace, exchange, "0100")?.replace("SEARCHING...", "");
+    let frames = parse_frames(&reply, "0100")?;
+    if !frames.iter().any(|f| (0x7e8..=0x7ef).contains(&f.sender) &&
+        normal_single_frame(f.sender, f.sender, &f.data)
+            .is_ok_and(|p| p.len() == 6 && p.starts_with(&[0x41, 0x00]))) {
+        return Err(TransportError::UnexpectedReply);
+    }
+    let (p, auto) = parse_protocol(&query(trace, exchange, "ATDPN")?)?;
+    if p != 6 || auto != automatic { return Err(TransportError::InvalidConfiguration); }
+    Ok(())
+}
+
+fn run_live_scan<F>(mut exchange: F) -> ProbeTrace
+where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
+    let mut trace = ProbeTrace {
+        entries: Vec::new(), outcome: String::new(), protocol: None,
+        candidate_pressures_psi: None, identification: None, observation: None,
+        decode_error: None, probe: "Live TPMS scan", reconnect_required: false,
+    };
+    // Use the negotiated protocol, including A6. No ATI or adapter reset.
+    let (protocol, automatic) = match query(&mut trace, &mut exchange, "ATDPN")
+        .and_then(|r| parse_protocol(&r)) {
+        Ok(p) => p,
+        Err(e) => {
+            trace.reconnect_required = true;
+            trace.outcome = format!("Adapter protocol query failed: {e:?}");
+            return trace;
+        }
+    };
+    trace.protocol = Some(protocol);
+    if protocol != 6 {
+        trace.outcome = "Negotiated protocol is not supported by the experimental Compass route. No TPMS request sent.".into();
+        return trace;
+    }
+    let result = (|| {
+        if automatic { expect_ok(&mut trace, &mut exchange, "ATTP6")?; }
+        fixed_can(&query(&mut trace, &mut exchange, "ATDPN")?)?;
+        for command in SETUP { expect_ok(&mut trace, &mut exchange, command)?; }
+
+        // Prioritize the requested tire pressures. No multi-frame flow control
+        // is required for this six-byte reference PDU.
+        let pressure = query(&mut trace, &mut exchange, PRESSURE_REQUEST)?;
+        let plan = ReadPlan::new(Profile::Vehicle(TpmsTarget::JeepCompass2014Wcm), Read::RoadPressures)
+            .map_err(|_| TransportError::InvalidConfiguration)?;
+        match parse_frames(&pressure, PRESSURE_REQUEST) {
+            Ok(frames) => {
+                let refs: Vec<_> = frames.iter().map(|f| (f.sender, f.data.as_slice())).collect();
+                match plan.decode(&refs) {
+                    Ok(observation) => {
+                        trace.candidate_pressures_psi = candidate_pressures(&pressure);
+                        trace.observation = Some(observation);
+                    }
+                    Err(e) => trace.decode_error = Some(format!("{e:?}")),
+                }
+            }
+            Err(e) => trace.decode_error = Some(format!("{e:?}")),
+        }
+        // Only a matched pressure record, or an exact NO DATA prompt, permits
+        // the second allowlisted read. Never continue after an unknown reply.
+        if trace.observation.is_none() &&
+            reply_line(&pressure, PRESSURE_REQUEST).ok() != Some("NO DATA") {
+            return Err(TransportError::UnexpectedReply);
+        }
+        for command in IDENTIFICATION_FLOW { expect_ok(&mut trace, &mut exchange, command)?; }
+        let ident = query(&mut trace, &mut exchange, IDENTIFICATION_REQUEST)?;
+        trace.identification = observe_identification(&ident);
+        Ok(())
+    })();
+    trace.outcome = if trace.candidate_pressures_psi.is_some() {
+        let mut message = "Live candidate pressure bytes received; module identity and Compass layout remain unverified.".to_owned();
+        if let Err(e) = result { message.push_str(&format!(" Additional scan stopped: {e:?}.")); }
+        message
+    } else {
+        match result {
+            Ok(()) => "No matching pressure record received; see the live trace.".into(),
+            Err(e) => format!("TPMS scan stopped: {e:?}"),
+        }
+    };
+    // Restore only following a complete prompt. Otherwise close the port;
+    // never resume ordinary polling on an uncertain stream.
+    if trace.entries.last().is_some_and(|e| e.complete) {
+        match restore_dashboard(&mut trace, &mut exchange, automatic) {
+            Ok(()) => trace.outcome.push_str(" Normal OBD-II communication restored."),
+            Err(e) => {
+                trace.reconnect_required = true;
+                trace.outcome.push_str(&format!(" Restoration failed: {e:?}; reconnect required."));
+            }
+        }
+    } else {
+        trace.reconnect_required = true;
+        trace.outcome.push_str(" Serial stream unsynchronized; reconnect required.");
+    }
+    trace
+}
+
+pub(crate) fn scan_port(port: &mut dyn SerialPort) -> Result<ProbeTrace, TransportError> {
+    let timeout = port.timeout();
+    port.set_timeout(SERIAL_TIMEOUT).map_err(super::io_error)?;
+    let mut trace = run_live_scan(|command, response| {
+        let mut bytes = command.as_bytes().to_vec();
+        bytes.push(b'\r');
+        exchange_capture(port, &bytes, response)
+    });
+    if let Err(e) = port.set_timeout(timeout) {
+        trace.reconnect_required = true;
+        trace.outcome.push_str(&format!(" Serial timeout restoration failed: {e}; reconnect required."));
+    }
+    Ok(trace)
+}
+
+#[cfg(test)]
+mod live_scan_tests {
+    use super::*;
+    fn response(command: &str) -> &'static str {
+        match command {
+            "ATDPN" => "6\r",
+            IDENTIFICATION_REQUEST => "500 04 5A 87 41 42 EE EE EE\r",
+            PRESSURE_REQUEST => "500 06 61 3B 21 20 21 1E 00\r",
+            "0100" => "7E8 06 41 00 BE 3F A8 13\r",
+            _ => "OK\r",
+        }
+    }
+    #[test]
+    fn automatic_can_reads_both_and_restores() {
+        let mut auto = true;
+        let trace = run_live_scan(|cmd, raw| {
+            if cmd == "ATTP6" { auto = false; }
+            if cmd == "ATTPA6" { auto = true; }
+            raw.extend_from_slice(if cmd == "ATDPN" && auto { b"A6\r" } else { response(cmd).as_bytes() });
+            Ok(())
+        });
+        assert_eq!(trace.candidate_pressures_psi, Some([33,32,33,30]));
+        assert!(trace.identification.is_some());
+        assert!(!trace.reconnect_required, "{}", trace.outcome);
+        assert!(trace.entries.iter().all(|e| e.command != "ATI" && e.command != "ATZ"));
+        assert!(trace.entries.iter().any(|e| e.command == "ATTPA6"));
+    }
+    #[test]
+    fn no_pressure_still_captures_identification() {
+        let trace = run_live_scan(|cmd, raw| {
+            raw.extend_from_slice(if cmd == PRESSURE_REQUEST { b"NO DATA\r" } else { response(cmd).as_bytes() });
+            Ok(())
+        });
+        assert!(trace.candidate_pressures_psi.is_none());
+        assert!(trace.identification.is_some());
+        assert!(!trace.reconnect_required);
+    }
+    #[test]
+    fn timeout_stops_without_more_traffic() {
+        let trace = run_live_scan(|cmd, raw| {
+            if cmd == PRESSURE_REQUEST { return Err(TransportError::Timeout); }
+            raw.extend_from_slice(response(cmd).as_bytes()); Ok(())
+        });
+        assert!(trace.reconnect_required);
+        assert_eq!(trace.entries.last().unwrap().command, PRESSURE_REQUEST);
+    }
+    #[test]
+    fn restoration_requires_ecu_reply() {
+        let trace = run_live_scan(|cmd, raw| {
+            raw.extend_from_slice(if cmd == "0100" { b"NO DATA\r" } else { response(cmd).as_bytes() }); Ok(())
+        });
+        assert!(trace.reconnect_required);
+        assert!(trace.candidate_pressures_psi.is_some());
+    }
+    #[test]
+    fn unsupported_protocol_never_sends_vehicle_request() {
+        let trace = run_live_scan(|cmd, raw| {
+            assert_eq!(cmd, "ATDPN");
+            raw.extend_from_slice(b"8\r"); Ok(())
+        });
+        assert_eq!(trace.entries.len(), 1);
+        assert!(!trace.reconnect_required);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

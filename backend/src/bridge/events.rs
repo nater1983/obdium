@@ -690,6 +690,7 @@ pub fn do_send_vehicle_details(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>
                     year: vin.get_model_year().ok(),
                 };
 
+                obd.set_tpms_vehicle(&v_info.make, &v_info.model, v_info.year);
                 window.emit("vehicle-details", v_info).unwrap();
             }
             None => {

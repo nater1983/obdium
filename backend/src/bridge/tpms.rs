@@ -183,6 +183,21 @@ pub async fn tpms_probe_compass(confirmed: bool, probe: String) -> Result<obdium
     }).await.map_err(error)?
 }
 
+/// User-initiated read using the active connection's decoded vehicle.
+#[tauri::command]
+pub async fn tpms_scan_live(confirmed: bool) -> Result<obdium::diagnostics::transport::probe::ProbeTrace, String> {
+    if !confirmed { return Err("Park the vehicle with ignition on and engine off".into()); }
+    tokio::task::spawn_blocking(|| {
+        let obd = ACTIVE_OBD.lock().map_err(error)?.clone().ok_or("No active connection")?;
+        let result = obdium::diagnostics::transport::probe::scan_live(obd.as_ref());
+        let active = ACTIVE_OBD.lock().map_err(error)?;
+        if active.as_ref().is_some_and(|current| !Arc::ptr_eq(current, &obd)) {
+            return Err("Connection changed during TPMS scan".into());
+        }
+        result
+    }).await.map_err(error)?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
