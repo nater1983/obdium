@@ -56,3 +56,9 @@ The reference reports successful legacy CAN ID registration on a 2023 C-HR and a
 No commands are dispatched, no live transport is connected, no frontend feature is enabled, and no write payloads are implemented. The untested Toyota UDS variant is out of scope for now. Jeep WCM addressing remains unverified; never use the Toyota profile on Jeep. Next: verified exclusive adapter transport, strict reply collection, restoration of settings, then read-only live validation.
 
 Reference license: see [third-party notice](tpms-reference-license.txt).
+
+## Phase 3a: exclusive adapter inspection
+
+The new library API uses the existing OBD mutex and a scoped polling pause. It only accepts ATI and ATDPN, rejects replay/recording, checks for pending serial input, bounds read/write loops using the serial timeout and a deadline, validates a complete prompt-terminated response, restores the host serial timeout and disconnects on an uncertain exchange. It has no frontend/MCP handler. Busy access fails immediately rather than queuing. Five additional offline tests cover the pause guard, contention, demo/disconnected rejection, bounded response parsing, and adapter identification.
+
+This is not live module detection. The ordinary terminal can change ELM configuration without tracking it; therefore CAN addressing changes and automatic restoration of the full adapter state are not yet implemented. No new ECU requests or write routines are enabled. Existing connection lifecycle and ordinary polling code remain unchanged. Timing and serial driver behavior still require live testing.

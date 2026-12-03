@@ -4,6 +4,7 @@
 pub mod manufacturers;
 mod profiles;
 pub mod protocol;
+pub mod transport;
 
 pub use profiles::{identify_target, TpmsTarget};
 

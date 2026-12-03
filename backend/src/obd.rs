@@ -1,3 +1,5 @@
+mod service_adapter;
+
 use serialport::SerialPort;
 use sqlite::State;
 use std::collections::HashMap;
