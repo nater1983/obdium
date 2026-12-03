@@ -74,6 +74,42 @@ pub fn inspect_adapter(obd: &Mutex<OBD>) -> Result<AdapterIdentity, TransportErr
     guard.inspect_service_adapter()
 }
 
+/// One-shot read-only scan under the same mutex and polling pause as TPMS.
+pub fn scan_throttle(obd: &Mutex<OBD>) -> Result<crate::service::throttle::live::Snapshot, String> {
+    let _pause = PollPause::new(&PAUSE_OBD_COUNT);
+    let mut guard = match obd.try_lock() {
+        Ok(guard) => guard,
+        Err(TryLockError::WouldBlock) => return Err("Adapter busy; try again".into()),
+        Err(TryLockError::Poisoned(_)) => return Err("Adapter lock poisoned".into()),
+    };
+    guard.scan_throttle_adapter()
+}
+
+/// Use existing bounded exchange. Do not change CAN addressing or framing.
+pub(crate) fn throttle_port(port: &mut dyn SerialPort) -> Result<crate::service::throttle::live::Snapshot, String> {
+    use crate::service::throttle::live::{scan, ScanError};
+    let previous_timeout = port.timeout();
+    let result = (|| {
+        port.set_timeout(SERIAL_TIMEOUT).map_err(|e| e.to_string())?;
+        let protocol = exchange(port, AdapterQuery::ProtocolNumber)
+            .and_then(|response| parse_protocol(&response)).map_err(|e| format!("{e:?}"))?;
+        if protocol.0 != 6 {
+            return Err("Throttle scan currently requires active ISO 15765-4 CAN 11-bit/500 kbps".into());
+        }
+        scan(|command| {
+            let mut response = Vec::new();
+            exchange_capture(port, format!("{command}\r").as_bytes(), &mut response)
+                .map_err(|e| ScanError::Transport(format!("{e:?}")))?;
+            String::from_utf8(response).map_err(|_| ScanError::UnexpectedReply)
+        }).map_err(|e| match e {
+            ScanError::Transport(message) => message,
+            other => format!("{other:?}"),
+        })
+    })();
+    port.set_timeout(previous_timeout).map_err(|e| format!("Timeout restoration failed: {e}"))?;
+    result
+}
+
 fn io_error(error: impl std::fmt::Display) -> TransportError {
     TransportError::Io(error.to_string())
 }

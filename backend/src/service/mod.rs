@@ -2,3 +2,4 @@
 //! Vehicle identification alone must not authorize diagnostic writes.
 
 pub mod tpms;
+pub mod throttle;
