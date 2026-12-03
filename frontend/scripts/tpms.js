@@ -20,6 +20,7 @@ function clearVehicle() {
   supported = false;
   confirm.checked = false;
   slots.replaceChildren();
+  byId("tpms-vehicle").textContent = "Waiting for vehicle identification";
 }
 listen("connection-status", ({ payload }) => {
   const next = payload.connected ? payload.serialPort || null : null;
@@ -37,6 +38,7 @@ listen("vehicle-details", ({ payload }) => {
   const make = String(payload.make || "").trim().toLowerCase();
   const model = String(payload.model || "").trim().toLowerCase();
   supported = make === "jeep" && model === "compass" && Number(payload.year) === 2014;
+  byId("tpms-vehicle").textContent = [payload.year,payload.make,payload.model].filter(Boolean).join(" ");
   if (!busy) status.textContent = supported ? "Ready for read-only TPMS scan." : "No supported live TPMS route for this vehicle.";
   update();
 });
