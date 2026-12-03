@@ -1,5 +1,9 @@
 //! Phase 3a: exclusive read-only adapter inspection. No ECU requests,
-//! protocol selection or CAN addressing changes are performed.
+//! protocol selection or CAN addressing changes are performed live.
+
+// Offline configuration transaction foundation; production wiring is deferred.
+#[allow(dead_code)]
+mod configuration;
 
 use crate::{OBD, PAUSE_OBD_COUNT};
 use serialport::SerialPort;
@@ -23,6 +27,8 @@ pub enum TransportError {
     NoConnection,
     ReplayOrRecording,
     Unsynchronized,
+    UnknownConfiguration,
+    InvalidConfiguration,
     Io(String),
     Timeout,
     UnexpectedEof,
