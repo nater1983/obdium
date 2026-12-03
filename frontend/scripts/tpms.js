@@ -111,3 +111,72 @@ inspectButton.addEventListener("click", async () => {
     updateInspectButton();
   }
 });
+
+
+// Historical live transcript: never merge into the offline preview.
+const probeConfirm = byId("tpms-probe-confirm");
+const probeRun = byId("tpms-probe-run");
+const probeClear = byId("tpms-probe-clear");
+const probeCopy = byId("tpms-probe-copy");
+const probeOutput = byId("tpms-probe-output");
+const probeStatus = byId("tpms-probe-status");
+let probeBusy = false;
+let fixedProtocol = null;
+
+function updateProbeButton() {
+  probeRun.disabled = probeBusy || !probeConfirm.checked || !connection ||
+    connection === "DEMO MODE" || ![6, 8].includes(fixedProtocol);
+  probeClear.disabled = probeBusy;
+  probeCopy.disabled = probeBusy || !probeOutput.value;
+}
+probeConfirm.addEventListener("change", updateProbeButton);
+listen("connection-status", ({ payload }) => {
+  fixedProtocol = payload.connected ? Number(payload.protocol) : null;
+  if (!payload.connected) probeConfirm.checked = false;
+  updateProbeButton();
+});
+probeClear.addEventListener("click", () => {
+  probeOutput.value = "";
+  probeStatus.textContent = "No live trace captured.";
+  updateProbeButton();
+});
+probeCopy.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(probeOutput.value);
+    probeStatus.textContent = "Trace copied. Reconnect normally if disconnected.";
+  } catch (_) {
+    probeOutput.focus();
+    probeOutput.select();
+    probeStatus.textContent = "Select and copy the trace with Ctrl+C.";
+  }
+});
+probeRun.addEventListener("click", async () => {
+  if (probeRun.disabled) return;
+  probeBusy = true;
+  const port = connection;
+  updateProbeButton();
+  probeOutput.value = "";
+  probeStatus.textContent = "Running one-shot experimental read. Do not drive.";
+  try {
+    const trace = await invoke("tpms_probe_compass", { confirmed: probeConfirm.checked });
+    const lines = ["LIVE EXPERIMENTAL CAPTURE (not verified TPMS)", "Adapter: " + port,
+      "Protocol: " + (trace.protocol ?? "unverified"), ""];
+    for (const entry of trace.entries) {
+      lines.push("> " + entry.command, entry.response.replaceAll("\r", "\n") || "(empty reply)");
+      lines.push(entry.complete ? "[prompt received]" : "[incomplete: " + entry.error + "]", "");
+    }
+    if (trace.candidatePressuresPsi) {
+      lines.push("Candidate reference-layout pressure bytes (PSI): " + trace.candidatePressuresPsi.join(", "),
+        "Not verified for this vehicle; compare with a gauge.");
+    }
+    lines.push(trace.outcome, "Reconnect normally before resuming diagnostics.");
+    probeOutput.value = lines.join("\n");
+    probeStatus.textContent = trace.outcome + " Reconnect normally.";
+  } catch (error) {
+    probeStatus.textContent = "Probe unavailable: " + String(error) + ". If disconnected, reconnect normally.";
+  } finally {
+    probeBusy = false;
+    probeConfirm.checked = false;
+    updateProbeButton();
+  }
+});

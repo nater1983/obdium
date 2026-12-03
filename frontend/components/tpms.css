@@ -14,3 +14,7 @@
 #view-tpms .tpms-slot { min-width: 0; border: 1px solid #404040; background: #222; border-radius: 6px; padding: 12px; }
 #view-tpms .tpms-value { font-size: 1.1rem; font-weight: 700; margin: 5px 0; }
 #view-tpms #tpms-preview-status { color: #e7d5ae; }
+
+#view-tpms .tpms-probe-confirm { display: flex; gap: 8px; align-items: flex-start; }
+#view-tpms .tpms-probe-confirm input { flex: 0 0 auto; margin-top: 4px; }
+#view-tpms #tpms-probe-output { width: 100%; resize: vertical; background: #101010; color: #ddd; border: 1px solid #444; padding: 10px; font: .8rem monospace; white-space: pre; }

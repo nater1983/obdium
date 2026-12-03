@@ -671,6 +671,23 @@
               the backend may disconnect. It does not detect the WCM or change CAN settings.</p>
           </section>
           <section class="tpms-panel">
+            <h2>Experimental live Compass trace</h2>
+            <p>One read-only reference WCM pressure request (0x600 / 0x500). Compass address and layout are not confirmed.
+              Select fixed CAN 11-bit protocol 6 or 8 when connecting. This probe does not select a different bus.
+              It resets adapter settings and closes the connection afterwards; reconnect normally before ordinary diagnostics.</p>
+            <label class="tpms-probe-confirm"><input type="checkbox" id="tpms-probe-confirm" />
+              I confirm this is a parked 2014 Jeep Compass with ignition on, engine off, and accept disconnecting after the probe.</label>
+            <div class="button-row tpms-actions">
+              <button id="tpms-probe-run" class="btn" disabled>READ EXPERIMENTAL TRACE</button>
+              <button id="tpms-probe-clear" class="btn">CLEAR TRACE</button>
+              <button id="tpms-probe-copy" class="btn" disabled>COPY TRACE</button>
+            </div>
+            <p id="tpms-probe-status" role="status" aria-live="polite">No live trace captured.</p>
+            <textarea id="tpms-probe-output" readonly rows="12" aria-label="Recorded adapter request and response transcript"></textarea>
+            <p class="tpms-muted">Recorded adapter replies, not a complete CAN bus capture. Candidate pressures are not verified measurements.
+              No registration, clearing, reset of the WCM or relearn command is sent.</p>
+          </section>
+          <section class="tpms-panel">
             <h2>Offline decoder test</h2>
             <label for="tpms-profile">Reference profile (does not select a live ECU)</label>
             <select id="tpms-profile">

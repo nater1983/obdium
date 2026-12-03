@@ -157,6 +157,16 @@ pub async fn tpms_inspect_adapter() -> Result<AdapterReport, String> {
     }).await.map_err(error)?
 }
 
+/// Explicit one-shot experimental read. No user-supplied command or CAN ID.
+#[tauri::command]
+pub async fn tpms_probe_compass(confirmed: bool) -> Result<obdium::diagnostics::transport::probe::ProbeTrace, String> {
+    if !confirmed { return Err("Parked 2014 Compass confirmation required".into()); }
+    tokio::task::spawn_blocking(|| {
+        let obd = ACTIVE_OBD.lock().map_err(error)?.clone().ok_or("No active connection")?;
+        obdium::diagnostics::transport::probe::compass_pressure_probe(obd.as_ref()).map_err(error)
+    }).await.map_err(error)?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

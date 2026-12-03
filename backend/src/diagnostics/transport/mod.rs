@@ -1,9 +1,10 @@
 //! Shared exclusive adapter inspection and offline CAN configuration planning.
-//! No ECU requests, protocol selection or CAN addressing changes are performed live.
+//! The separate one-shot experimental probe closes the connection after use.
 
 // Offline configuration transaction foundation; production wiring is deferred.
 #[allow(dead_code)]
 mod configuration;
+pub mod probe;
 
 use crate::{OBD, PAUSE_OBD_COUNT};
 use serialport::SerialPort;
@@ -80,8 +81,13 @@ fn read_prompt<R: Read + ?Sized>(
     reader: &mut R,
     timeout: Duration,
 ) -> Result<String, TransportError> {
-    let start = Instant::now();
     let mut response = Vec::new();
+    read_prompt_into(reader, timeout, &mut response)?;
+    String::from_utf8(response).map_err(|_| TransportError::UnexpectedReply)
+}
+
+fn read_prompt_into<R: Read + ?Sized>(reader: &mut R, timeout: Duration, response: &mut Vec<u8>) -> Result<(), TransportError> {
+    let start = Instant::now();
     let mut buffer = [0; 64];
     loop {
         if start.elapsed() >= timeout {
@@ -95,8 +101,7 @@ fn read_prompt<R: Read + ?Sized>(
                         if buffer[index + 1..n].iter().any(|b| !b.is_ascii_whitespace()) {
                             return Err(TransportError::UnexpectedReply);
                         }
-                        return String::from_utf8(response)
-                            .map_err(|_| TransportError::UnexpectedReply);
+                        return Ok(());
                     }
                     if !byte.is_ascii() || (byte.is_ascii_control() && !byte.is_ascii_whitespace()) {
                         return Err(TransportError::UnexpectedReply);
@@ -171,11 +176,17 @@ impl AdapterQuery {
 }
 
 fn exchange(port: &mut dyn SerialPort, query: AdapterQuery) -> Result<String, TransportError> {
+    let mut response = Vec::new();
+    exchange_capture(port, query.bytes(), &mut response)?;
+    String::from_utf8(response).map_err(|_| TransportError::UnexpectedReply)
+}
+
+fn exchange_capture(port: &mut dyn SerialPort, bytes: &[u8], response: &mut Vec<u8>) -> Result<(), TransportError> {
     // Do not discard unresolved replies left by ordinary polling.
     if port.bytes_to_read().map_err(io_error)? != 0 {
         return Err(TransportError::Unsynchronized);
     }
-    let mut remaining = query.bytes();
+    let mut remaining = bytes;
     let start = Instant::now();
     while !remaining.is_empty() {
         if start.elapsed() >= RESPONSE_TIMEOUT {
@@ -189,7 +200,7 @@ fn exchange(port: &mut dyn SerialPort, query: AdapterQuery) -> Result<String, Tr
             Err(error) => return Err(io_error(error)),
         }
     }
-    read_prompt(port, RESPONSE_TIMEOUT)
+    read_prompt_into(port, RESPONSE_TIMEOUT, response)
 }
 
 pub(crate) fn inspect_port(port: &mut dyn SerialPort) -> Result<AdapterIdentity, TransportError> {

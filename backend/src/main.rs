@@ -136,7 +136,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
-        .invoke_handler(tauri::generate_handler![bridge::tpms::tpms_preview, bridge::tpms::tpms_inspect_adapter])
+        .invoke_handler(tauri::generate_handler![bridge::tpms::tpms_preview, bridge::tpms::tpms_inspect_adapter, bridge::tpms::tpms_probe_compass])
         .setup(|app| {
             let window = app.get_webview_window("main").unwrap();
             let frontend_ready = Arc::new(AtomicBool::new(false));
