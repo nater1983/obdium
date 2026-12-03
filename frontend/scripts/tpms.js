@@ -1,0 +1,113 @@
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const byId = (id) => document.getElementById(id);
+const profile = byId("tpms-profile");
+const previewButton = byId("tpms-preview");
+const resetButton = byId("tpms-reset");
+const inspectButton = byId("tpms-inspect");
+const slots = byId("tpms-slots");
+const previewStatus = byId("tpms-preview-status");
+const adapterStatus = byId("tpms-adapter-status");
+let previewGeneration = 0;
+let inspectionGeneration = 0;
+let inspecting = false;
+let connection = null;
+
+function clearPreview() {
+  ++previewGeneration;
+  slots.replaceChildren();
+  previewStatus.textContent = "No reference data loaded.";
+  byId("tpms-faults").textContent = "No reference data loaded.";
+  byId("tpms-capability").textContent = "Live transport unverified; writes disabled.";
+  previewButton.disabled = false;
+}
+profile.addEventListener("change", clearPreview);
+resetButton.addEventListener("click", clearPreview);
+
+function addText(parent, tag, value, className) {
+  const element = document.createElement(tag);
+  element.textContent = value;
+  if (className) element.className = className;
+  parent.append(element);
+}
+function renderSlot(sample) {
+  const tile = document.createElement("div");
+  tile.className = "tpms-slot";
+  addText(tile, "h3", "Sensor slot " + sample.slot);
+  addText(tile, "p", sample.pressurePsi == null ? "Pressure: unavailable" :
+    sample.pressurePsi + " PSI · " + sample.pressureKpa.toFixed(1) + " kPa", "tpms-value");
+  addText(tile, "p", "Sensor ID: " + (sample.sensorId ?? "Unavailable"));
+  addText(tile, "p", "Temperature (candidate): " + (sample.candidateTemperatureC == null ?
+    "Unavailable" : sample.candidateTemperatureC + " °C"));
+  addText(tile, "p", sample.candidateStatus ?? "Status: unavailable", "tpms-muted");
+  slots.append(tile);
+}
+previewButton.addEventListener("click", async () => {
+  clearPreview();
+  const generation = previewGeneration;
+  previewButton.disabled = true;
+  previewStatus.textContent = "Decoding offline reference…";
+  try {
+    const data = await invoke("tpms_preview", { profile: profile.value });
+    if (generation !== previewGeneration) return;
+    previewStatus.textContent = data.source + " Module: " + data.module;
+    data.slots.forEach(renderSlot);
+    byId("tpms-faults").textContent = data.faultsAvailable ?
+      (data.faults.join(" · ") || "No faults in reference reply") : "Unavailable in this reference";
+    byId("tpms-capability").textContent = "Backend: " + data.liveRead + " / " + data.liveWrite;
+  } catch (error) {
+    if (generation === previewGeneration) {
+      slots.replaceChildren();
+      previewStatus.textContent = "Offline preview failed: " + String(error);
+      byId("tpms-faults").textContent = "Unavailable";
+    }
+  } finally {
+    if (generation === previewGeneration) previewButton.disabled = false;
+  }
+});
+
+function updateInspectButton() {
+  inspectButton.disabled = inspecting || !connection || connection === "DEMO MODE";
+}
+listen("connection-status", ({ payload }) => {
+  const next = payload.connected ? (payload.serialPort || null) : null;
+  if (next !== connection || !payload.connected) {
+    ++inspectionGeneration;
+    adapterStatus.textContent = "Adapter inspection has not been requested.";
+    byId("tpms-vehicle").textContent = "Connected vehicle identity: unknown";
+  }
+  connection = next;
+  byId("tpms-connection").textContent = connection ?
+    "Adapter: " + connection + (payload.vehicleResponding === false ? " (vehicle not responding)" : "") :
+    "Not connected";
+  updateInspectButton();
+});
+listen("vehicle-details", ({ payload }) => {
+  if (!connection || connection === "DEMO MODE") return;
+  byId("tpms-vehicle").textContent = "Decoded vehicle: " +
+    [payload.year, payload.make, payload.model].filter(Boolean).join(" ") +
+    " (not verified for TPMS)";
+});
+inspectButton.addEventListener("click", async () => {
+  if (inspectButton.disabled) return;
+  const generation = ++inspectionGeneration;
+  inspecting = true;
+  updateInspectButton();
+  adapterStatus.textContent = "Inspecting adapter (ATI / ATDPN)…";
+  try {
+    const result = await invoke("tpms_inspect_adapter");
+    if (generation !== inspectionGeneration) return;
+    adapterStatus.textContent = result.version + " · Protocol " +
+      result.protocol.toString(16).toUpperCase() +
+      (result.automatic ? " (automatic)" : " (fixed)") +
+      " · Module access not verified";
+  } catch (error) {
+    if (generation === inspectionGeneration) {
+      adapterStatus.textContent = "Inspection failed: " + String(error) +
+        ". If busy, retry when polling is idle.";
+    }
+  } finally {
+    inspecting = false;
+    updateInspectButton();
+  }
+});

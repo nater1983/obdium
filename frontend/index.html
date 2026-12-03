@@ -15,6 +15,7 @@
     <script type="module" src="scripts/pids.js"></script>
     <script type="module" src="scripts/readiness.js"></script>
     <script type="module" src="scripts/dtcs.js"></script>
+    <script type="module" src="scripts/tpms.js"></script>
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="layout.css" />
     <link rel="stylesheet" href="scrollbar.css" />
@@ -29,6 +30,7 @@
     <link rel="stylesheet" href="components/graphs.css" />
     <link rel="stylesheet" href="components/pid-list.css" />
     <link rel="stylesheet" href="components/dtcs.css" />
+    <link rel="stylesheet" href="components/tpms.css" />
 
     <link rel="stylesheet" href="fonts.css" />
   </head>
@@ -128,6 +130,14 @@
           />
           <path d="M12 9v4" />
           <path d="M12 17h.01" />
+        </svg>
+      </button>
+      <button class="sidebar-button" id="tpms-sidebar-button"
+        data-tooltip="TPMS SERVICE" data-screen="view-tpms" aria-label="TPMS service">
+        <svg xmlns="http://www.w3.org/2000/svg" width="30" viewBox="0 0 24 24"
+          fill="none" stroke="currentColor" stroke-width="1.9"
+          stroke-linecap="round" stroke-linejoin="round" class="sidebar-button-img">
+          <path d="M6 4 3 7v10l3 3M18 4l3 3v10l-3 3M6 20h12M9 20v2M15 20v2M12 6v7M12 16h.01"/>
         </svg>
       </button>
       <button
@@ -642,6 +652,58 @@
 
         <div class="pid-empty" id="pid-empty"></div>
         <div id="pid-list" class="pid-list"></div>
+      </div>
+
+      <div id="view-tpms" class="screen" style="display: none">
+        <div class="screen-label">TPMS SERVICE</div>
+        <div class="tpms-scroll">
+          <p class="tpms-notice">Development preview — live TPMS communication is not enabled.
+            Reference readings are not measurements from the connected vehicle.</p>
+          <section class="tpms-panel">
+            <h2>Adapter and vehicle</h2>
+            <p id="tpms-connection">Not connected</p>
+            <p id="tpms-vehicle">Connected vehicle identity: unknown</p>
+            <div class="button-row tpms-actions">
+              <button id="tpms-inspect" class="btn" disabled>INSPECT ADAPTER</button>
+            </div>
+            <p id="tpms-adapter-status" role="status" aria-live="polite">Adapter inspection has not been requested.</p>
+            <p class="tpms-muted">Inspection reads adapter identity and protocol only. On an uncertain serial reply,
+              the backend may disconnect. It does not detect the WCM or change CAN settings.</p>
+          </section>
+          <section class="tpms-panel">
+            <h2>Offline decoder test</h2>
+            <label for="tpms-profile">Reference profile (does not select a live ECU)</label>
+            <select id="tpms-profile">
+              <option value="compass">2014 Jeep Compass — experimental</option>
+              <option value="grand-cherokee">2005 Jeep Grand Cherokee — reference</option>
+              <option value="toyota-chr">2023 Toyota C-HR — reference</option>
+              <option value="toyota-corolla">2022 Toyota Corolla — reference</option>
+            </select>
+            <div class="button-row tpms-actions">
+              <button id="tpms-preview" class="btn">LOAD OFFLINE PREVIEW</button>
+              <button id="tpms-reset" class="btn">CLEAR PREVIEW</button>
+            </div>
+            <p id="tpms-preview-status" role="status" aria-live="polite">No reference data loaded.</p>
+            <div id="tpms-slots" class="tpms-slots"></div>
+            <h3>Reference module faults</h3>
+            <p id="tpms-faults">No reference data loaded.</p>
+            <p class="tpms-muted">Slot numbers are not verified wheel positions. Candidate temperature and status
+              interpretations are unverified. A missing value is not a healthy sensor.</p>
+          </section>
+          <section class="tpms-panel">
+            <h2>Live operations</h2>
+            <p id="tpms-capability">Live transport unverified; writes disabled.</p>
+            <div class="button-row tpms-actions">
+              <button class="btn" disabled>DETECT MODULE</button>
+              <button class="btn" disabled>READ SENSORS</button>
+              <button class="btn" disabled>READ TPMS DTCS</button>
+              <button class="btn" disabled>CLEAR TPMS DTCS</button>
+              <button class="btn" disabled>REGISTER IDS</button>
+              <button class="btn" disabled>RELEARN</button>
+            </div>
+            <p class="tpms-muted">These operations will be enabled only after transport and vehicle-specific validation.</p>
+          </section>
+        </div>
       </div>
 
       <div id="readiness-tests" class="screen" style="display: none">

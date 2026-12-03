@@ -1,0 +1,16 @@
+/* TPMS development screen; uses separate classes to avoid live PID cards. */
+#view-tpms .tpms-scroll { overflow-y: auto; min-height: 0; padding-right: 8px; }
+#view-tpms .tpms-notice { padding: 12px; margin-bottom: 12px; border: 1px solid #8e7339; background: #2a241a; color: #f1dca9; border-radius: 6px; }
+#view-tpms .tpms-panel { background: #191919; border: 1px solid #303030; border-radius: 8px; padding: 14px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px; }
+#view-tpms h2 { font-size: 1rem; }
+#view-tpms h3 { font-size: .9rem; }
+#view-tpms p, #view-tpms label { font-size: .85rem; line-height: 1.5; overflow-wrap: anywhere; }
+#view-tpms .tpms-muted { color: #b1aab9; font-size: .78rem; }
+#view-tpms select { width: min(100%, 420px); background: #272727; color: #f7f3ff; border: 1px solid #535353; border-radius: 4px; padding: 8px; font: inherit; }
+#view-tpms .tpms-actions { flex-wrap: wrap; }
+#view-tpms .tpms-actions .btn { width: auto; min-width: 120px; height: auto; min-height: 32px; padding: 8px 12px; margin: 0; font-size: .77rem; background-color: #303030; }
+#view-tpms .tpms-actions .btn:not(:disabled):hover { background-color: #454545; }
+#view-tpms .tpms-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+#view-tpms .tpms-slot { min-width: 0; border: 1px solid #404040; background: #222; border-radius: 6px; padding: 12px; }
+#view-tpms .tpms-value { font-size: 1.1rem; font-weight: 700; margin: 5px 0; }
+#view-tpms #tpms-preview-status { color: #e7d5ae; }
