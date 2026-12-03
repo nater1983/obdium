@@ -204,6 +204,18 @@ fn exchange_capture(port: &mut dyn SerialPort, bytes: &[u8], response: &mut Vec<
     read_prompt_into(port, RESPONSE_TIMEOUT, response)
 }
 
+/// Raw ATI only, using the same bounded prompt exchange as TPMS inspection.
+pub(crate) fn identify_port(port: &mut dyn SerialPort) -> Result<String, TransportError> {
+    let previous_timeout = port.timeout();
+    let result = (|| {
+        port.set_timeout(SERIAL_TIMEOUT).map_err(io_error)?;
+        exchange(port, AdapterQuery::Identify)
+    })();
+    port.set_timeout(previous_timeout)
+        .map_err(|error| TransportError::RestorationFailed(error.to_string()))?;
+    result
+}
+
 pub(crate) fn inspect_port(port: &mut dyn SerialPort) -> Result<AdapterIdentity, TransportError> {
     let previous_timeout = port.timeout();
     let result = (|| {

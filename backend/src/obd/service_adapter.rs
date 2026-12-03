@@ -34,3 +34,20 @@ impl OBD {
         result
     }
 }
+
+
+impl OBD {
+    /// Bounded ATI terminal command without PID parsing. Uncertain exchanges
+    /// disconnect instead of resuming polling on an unsynchronized stream.
+    pub fn identify_adapter_terminal(&mut self) -> Result<String, String> {
+        if self.replay_requests || self.record_requests {
+            return Err("ATI unavailable during replay or recording".into());
+        }
+        let result = match self.connection.as_mut() {
+            Some(port) => crate::diagnostics::transport::identify_port(port.as_mut()),
+            None => return Err("No connection".into()),
+        };
+        if result.is_err() { self.disconnect(); }
+        result.map_err(|err| format!("{err:?}"))
+    }
+}
