@@ -657,7 +657,7 @@
       <div id="view-tpms" class="screen" style="display: none">
         <div class="screen-label">TPMS SERVICE</div>
         <div class="tpms-scroll">
-          <p class="tpms-notice">Development preview — live TPMS communication is not enabled.
+          <p class="tpms-notice">Development preview — experimental live traces only; verified TPMS communication is not enabled.
             Reference readings are not measurements from the connected vehicle.</p>
           <section class="tpms-panel">
             <h2>Adapter and vehicle</h2>
@@ -672,9 +672,15 @@
           </section>
           <section class="tpms-panel">
             <h2>Experimental live Compass trace</h2>
-            <p>One read-only reference WCM pressure request (0x600 / 0x500). Compass address and layout are not confirmed.
-              Select fixed CAN 11-bit protocol 6 or 8 when connecting. This probe does not select a different bus.
+            <p>One read-only reference request per capture (0x600 / 0x500). Compass address and layout are not confirmed.
+              Select fixed CAN protocol 6 (11-bit, 500 kbps diagnostic CAN) when connecting. This probe does not select a different bus.
+              Start with identification; a multi-frame reply is captured only as an incomplete first frame. Reconnect before selecting pressure.
               It resets adapter settings and closes the connection afterwards; reconnect normally before ordinary diagnostics.</p>
+            <label for="tpms-probe-kind">Experimental request</label>
+            <select id="tpms-probe-kind">
+              <option value="identification">Module identification (1A 87)</option>
+              <option value="pressure">Candidate tire pressures (21 3B)</option>
+            </select>
             <label class="tpms-probe-confirm"><input type="checkbox" id="tpms-probe-confirm" />
               I confirm this is a parked 2014 Jeep Compass with ignition on, engine off, and accept disconnecting after the probe.</label>
             <div class="button-row tpms-actions">

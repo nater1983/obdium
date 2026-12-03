@@ -115,6 +115,7 @@ inspectButton.addEventListener("click", async () => {
 
 // Historical live transcript: never merge into the offline preview.
 const probeConfirm = byId("tpms-probe-confirm");
+const probeKind = byId("tpms-probe-kind");
 const probeRun = byId("tpms-probe-run");
 const probeClear = byId("tpms-probe-clear");
 const probeCopy = byId("tpms-probe-copy");
@@ -125,7 +126,8 @@ let fixedProtocol = null;
 
 function updateProbeButton() {
   probeRun.disabled = probeBusy || !probeConfirm.checked || !connection ||
-    connection === "DEMO MODE" || ![6, 8].includes(fixedProtocol);
+    connection === "DEMO MODE" || fixedProtocol !== 6;
+  probeKind.disabled = probeBusy;
   probeClear.disabled = probeBusy;
   probeCopy.disabled = probeBusy || !probeOutput.value;
 }
@@ -158,12 +160,18 @@ probeRun.addEventListener("click", async () => {
   probeOutput.value = "";
   probeStatus.textContent = "Running one-shot experimental read. Do not drive.";
   try {
-    const trace = await invoke("tpms_probe_compass", { confirmed: probeConfirm.checked });
+    const trace = await invoke("tpms_probe_compass", { confirmed: probeConfirm.checked, probe: probeKind.value });
     const lines = ["LIVE EXPERIMENTAL CAPTURE (not verified TPMS)", "Adapter: " + port,
-      "Protocol: " + (trace.protocol ?? "unverified"), ""];
+      "Probe: " + trace.probe, "Protocol: " + (trace.protocol ?? "unverified"), ""];
     for (const entry of trace.entries) {
       lines.push("> " + entry.command, entry.response.replaceAll("\r", "\n") || "(empty reply)");
       lines.push(entry.complete ? "[prompt received]" : "[incomplete: " + entry.error + "]", "");
+    }
+    if (trace.identification) {
+      const id = trace.identification;
+      lines.push("Identification response (WCM identity unverified): " + id.capturedPduHex,
+        "Declared PDU length: " + id.declaredPduLength + " bytes",
+        id.complete ? "Complete single frame" : "Incomplete first frame — no flow control sent.");
     }
     if (trace.candidatePressuresPsi) {
       lines.push("Candidate reference-layout pressure bytes (PSI): " + trace.candidatePressuresPsi.join(", "),

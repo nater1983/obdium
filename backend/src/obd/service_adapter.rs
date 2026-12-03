@@ -21,12 +21,12 @@ impl OBD {
 }
 
 impl OBD {
-    pub(crate) fn probe_compass_adapter(&mut self) -> Result<crate::diagnostics::transport::probe::ProbeTrace, TransportError> {
+    pub(crate) fn probe_compass_adapter(&mut self, kind: crate::diagnostics::transport::probe::ProbeKind) -> Result<crate::diagnostics::transport::probe::ProbeTrace, TransportError> {
         if self.replay_requests || self.record_requests {
             return Err(TransportError::ReplayOrRecording);
         }
         let result = match self.connection.as_mut() {
-            Some(port) => crate::diagnostics::transport::probe::probe_port(port.as_mut()),
+            Some(port) => crate::diagnostics::transport::probe::probe_port(port.as_mut(), kind),
             None => return Err(TransportError::NoConnection),
         };
         // Never resume standard PID traffic with altered settings.

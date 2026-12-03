@@ -159,11 +159,17 @@ pub async fn tpms_inspect_adapter() -> Result<AdapterReport, String> {
 
 /// Explicit one-shot experimental read. No user-supplied command or CAN ID.
 #[tauri::command]
-pub async fn tpms_probe_compass(confirmed: bool) -> Result<obdium::diagnostics::transport::probe::ProbeTrace, String> {
+pub async fn tpms_probe_compass(confirmed: bool, probe: String) -> Result<obdium::diagnostics::transport::probe::ProbeTrace, String> {
+    use obdium::diagnostics::transport::probe::{compass_probe, ProbeKind};
     if !confirmed { return Err("Parked 2014 Compass confirmation required".into()); }
-    tokio::task::spawn_blocking(|| {
+    let kind = match probe.as_str() {
+        "identification" => ProbeKind::Identification,
+        "pressure" => ProbeKind::Pressure,
+        _ => return Err("Unknown experimental probe".into()),
+    };
+    tokio::task::spawn_blocking(move || {
         let obd = ACTIVE_OBD.lock().map_err(error)?.clone().ok_or("No active connection")?;
-        obdium::diagnostics::transport::probe::compass_pressure_probe(obd.as_ref()).map_err(error)
+        compass_probe(obd.as_ref(), kind).map_err(error)
     }).await.map_err(error)?
 }
 
