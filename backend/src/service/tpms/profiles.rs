@@ -4,6 +4,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TpmsTarget {
     JeepCompass2014Wcm,
+    JeepGrandCherokee2005Wcm,
     ToyotaChr2023,
     ToyotaCorolla2022,
 }
@@ -11,7 +12,9 @@ pub enum TpmsTarget {
 impl TpmsTarget {
     pub fn module_name(self) -> &'static str {
         match self {
-            Self::JeepCompass2014Wcm => "Wireless Control Module (WCM)",
+            Self::JeepCompass2014Wcm | Self::JeepGrandCherokee2005Wcm => {
+                "Wireless Control Module (WCM)"
+            }
             Self::ToyotaChr2023 | Self::ToyotaCorolla2022 => "TPMS control module",
         }
     }
@@ -25,6 +28,12 @@ pub fn identify_target(make: &str, model: &str, year: i32) -> Option<TpmsTarget>
         && model.trim().eq_ignore_ascii_case("Compass")
     {
         Some(TpmsTarget::JeepCompass2014Wcm)
+    } else if year == 2005
+        && make.trim().eq_ignore_ascii_case("Jeep")
+        && model.trim().eq_ignore_ascii_case("Grand Cherokee")
+    {
+        // Candidate only: the reference is a WH 3.0 CRD, not every 2005 variant.
+        Some(TpmsTarget::JeepGrandCherokee2005Wcm)
     } else if make.trim().eq_ignore_ascii_case("Toyota") {
         match year {
             2023 if model.trim().eq_ignore_ascii_case("C-HR") => {
@@ -66,6 +75,18 @@ mod tests {
                 TpmsAvailability::WritesDisabled);
         }
         assert_eq!(identify_target("Toyota", "Corolla", 2023), None);
+    }
+
+    #[test]
+    fn grand_cherokee_is_only_a_candidate() {
+        use super::super::{availability, TpmsAvailability, TpmsOperation};
+        let target = identify_target("Jeep", "Grand Cherokee", 2005);
+        assert_eq!(target, Some(TpmsTarget::JeepGrandCherokee2005Wcm));
+        assert_eq!(availability(target, TpmsOperation::ReadPressures),
+            TpmsAvailability::UnverifiedTransport);
+        assert_eq!(availability(target, TpmsOperation::Relearn),
+            TpmsAvailability::WritesDisabled);
+        assert_eq!(identify_target("Jeep", "Grand Cherokee", 2014), None);
     }
 
     #[test]

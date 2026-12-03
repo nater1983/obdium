@@ -4,6 +4,7 @@
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProtocolError {
+    UnsupportedProfile,
     UnexpectedSender,
     UnexpectedAddress,
     InvalidFrame,
