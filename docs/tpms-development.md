@@ -46,3 +46,13 @@ Run from backend:
 
 This phase adds four unit tests for candidate identification and capability
 gating. It does not claim hardware compatibility or successful relearning.
+
+## Phase 2: offline Toyota reference codec
+
+Reference: [roosht3/tpms-relearn protocol notes](https://github.com/roosht3/tpms-relearn/blob/d8c9741e9319d03403c02e66b789f9a0814f54ad/docs/protocol.md) and [service implementation](https://github.com/roosht3/tpms-relearn/blob/d8c9741e9319d03403c02e66b789f9a0814f54ad/tpms_relearn/service.py), MIT licensed. Rust implementation is written from the documented wire layout, with the reference's attribution and license retained below.
+
+The reference reports successful legacy CAN ID registration on a 2023 C-HR and a 2022 Corolla. The Toyota candidate profiles and offline single-frame decoder recognize the observed sensor-count and sensor-ID response formats. The decoder validates sender, extended address, length, response identifier, negative responses, sensor count, and unique nonempty IDs. It deliberately rejects segmented frames, pending replies and unrecognized layouts. Sensor slots are not wheel positions. The five-sensor count fixture is synthetic; it is not a separate live validation result.
+
+No commands are dispatched, no live transport is connected, no frontend feature is enabled, and no write payloads are implemented. The untested Toyota UDS variant is out of scope for now. Jeep WCM addressing remains unverified; never use the Toyota profile on Jeep. Next: verified exclusive adapter transport, strict reply collection, restoration of settings, then read-only live validation.
+
+Reference license: see [third-party notice](tpms-reference-license.txt).

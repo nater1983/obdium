@@ -1,7 +1,9 @@
 //! OBD-only tire pressure monitoring service support.
-//! Phase 1 identifies a research target without generating diagnostic traffic.
+//! Offline profiles and codecs do not generate diagnostic traffic.
 
+pub mod manufacturers;
 mod profiles;
+pub mod protocol;
 
 pub use profiles::{identify_target, TpmsTarget};
 
@@ -35,7 +37,7 @@ pub enum TpmsAvailability {
     WritesDisabled,
 }
 
-/// Phase 1 exposes no executable operations. Reads require a verified
+/// Offline profiles expose no executable live operations. Reads require a verified
 /// transport and module profile; writes require separate validation.
 pub fn availability(
     target: Option<TpmsTarget>,
