@@ -1,6 +1,7 @@
 //! Offline decoder for the recorded 2005 Jeep Grand Cherokee WH 3.0 CRD WCM.
 //! Reference: latonita/jeep-canbus, see docs/tpms-development.md.
-//! The Compass and other variants have NOT been verified. This module
+//! The Compass is an explicit experimental read-only candidate, not verified.
+//! This module
 //! consumes already reassembled PDUs, never sends traffic, and does not
 //! infer sensor identifiers, wheel positions, temperature or pairing state.
 
@@ -24,12 +25,38 @@ impl PressureSample {
     }
 }
 
-/// Explicitly gate the reference layout. Candidate identification alone is
-/// not proof of the WH platform, engine, module identity or live support.
-fn check_reference(target: TpmsTarget, sender: u32) -> Result<(), ProtocolError> {
-    if target != TpmsTarget::JeepGrandCherokee2005Wcm {
-        return Err(ProtocolError::UnsupportedProfile);
+/// An explicit opt-in for testing the reference response layout on Compass.
+/// This is an offline decoding choice, never authorization to send commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReadMode {
+    #[default]
+    ReferenceOnly,
+    ExperimentalCompass,
+}
+
+/// Separate vehicle identity from confidence in the reference layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadCompatibility {
+    ReferenceCandidate,
+    ExperimentalReadOnly,
+}
+
+pub fn read_compatibility(target: TpmsTarget, mode: ReadMode)
+    -> Result<ReadCompatibility, ProtocolError>
+{
+    match (target, mode) {
+        (TpmsTarget::JeepGrandCherokee2005Wcm, ReadMode::ReferenceOnly) =>
+            Ok(ReadCompatibility::ReferenceCandidate),
+        (TpmsTarget::JeepCompass2014Wcm, ReadMode::ExperimentalCompass) =>
+            Ok(ReadCompatibility::ExperimentalReadOnly),
+        _ => Err(ProtocolError::UnsupportedProfile),
     }
+}
+
+fn check_reference(target: TpmsTarget, mode: ReadMode, sender: u32)
+    -> Result<(), ProtocolError>
+{
+    read_compatibility(target, mode)?;
     if sender != REFERENCE_RESPONSE_ID {
         return Err(ProtocolError::UnexpectedSender);
     }
@@ -38,10 +65,11 @@ fn check_reference(target: TpmsTarget, sender: u32) -> Result<(), ProtocolError>
 
 pub fn decode_road_pressures(
     target: TpmsTarget,
+    mode: ReadMode,
     sender: u32,
     pdu: &[u8],
 ) -> Result<[PressureSample; 4], ProtocolError> {
-    check_reference(target, sender)?;
+    check_reference(target, mode, sender)?;
     let bytes: [u8; 4] = read_response(pdu, 0x21, 0x3b)?
         .try_into().map_err(|_| ProtocolError::InvalidLength)?;
     Ok(std::array::from_fn(|i| PressureSample {
@@ -59,11 +87,12 @@ pub struct SensorSample {
 
 pub fn decode_sensor(
     target: TpmsTarget,
+    mode: ReadMode,
     sender: u32,
     slot: u8,
     pdu: &[u8],
 ) -> Result<SensorSample, ProtocolError> {
-    check_reference(target, sender)?;
+    check_reference(target, mode, sender)?;
     if !(1..=5).contains(&slot) {
         return Err(ProtocolError::InvalidSlot);
     }
@@ -94,10 +123,11 @@ impl WcmFault {
 /// operation is provided.
 pub fn decode_faults(
     target: TpmsTarget,
+    mode: ReadMode,
     sender: u32,
     pdu: &[u8],
 ) -> Result<Vec<WcmFault>, ProtocolError> {
-    check_reference(target, sender)?;
+    check_reference(target, mode, sender)?;
     if let [0x7f, 0x18, code] = pdu {
         return Err(ProtocolError::NegativeResponse { service: 0x18, code: *code });
     }
@@ -125,7 +155,7 @@ mod tests {
 
     #[test]
     fn recorded_four_road_pressures() {
-        let samples = decode_road_pressures(TARGET, RX, &ROAD).unwrap();
+        let samples = decode_road_pressures(TARGET, ReadMode::ReferenceOnly, RX, &ROAD).unwrap();
         assert_eq!(samples.map(|s| s.slot), [1, 2, 3, 4]);
         assert_eq!(samples.map(|s| s.raw_psi), [33, 32, 33, 30]);
         assert!((samples[0].kpa() - 227.527).abs() < 0.001);
@@ -133,10 +163,10 @@ mod tests {
 
     #[test]
     fn recorded_sensor_and_spare_samples() {
-        let sample = decode_sensor(TARGET, RX, 1, &[0x61, 0x20, 0x21, 0x55, 1, 0xa3]).unwrap();
+        let sample = decode_sensor(TARGET, ReadMode::ReferenceOnly, RX, 1, &[0x61, 0x20, 0x21, 0x55, 1, 0xa3]).unwrap();
         assert_eq!(sample.pressure, PressureSample { slot: 1, raw_psi: 33 });
         assert_eq!(sample.unclassified, [0x55, 1, 0xa3]);
-        let spare = decode_sensor(TARGET, RX, 5, &[0x61, 0x24, 7, 0x4c, 1, 0x83]).unwrap();
+        let spare = decode_sensor(TARGET, ReadMode::ReferenceOnly, RX, 5, &[0x61, 0x24, 7, 0x4c, 1, 0x83]).unwrap();
         assert_eq!(spare.pressure.raw_psi, 7);
         assert_eq!(spare.pressure.slot, 5);
     }
@@ -145,38 +175,75 @@ mod tests {
     fn rejects_other_profiles_and_sender() {
         for target in [TpmsTarget::JeepCompass2014Wcm, TpmsTarget::ToyotaChr2023,
             TpmsTarget::ToyotaCorolla2022] {
-            assert_eq!(decode_road_pressures(target, RX, &ROAD),
+            assert_eq!(decode_road_pressures(target, ReadMode::ReferenceOnly, RX, &ROAD),
                 Err(ProtocolError::UnsupportedProfile));
         }
-        assert_eq!(decode_road_pressures(TARGET, 0x501, &ROAD),
+        assert_eq!(decode_road_pressures(TARGET, ReadMode::ReferenceOnly, 0x501, &ROAD),
             Err(ProtocolError::UnexpectedSender));
     }
 
     #[test]
-    fn rejects_malformed_or_unrelated_pressure_reply() {
-        assert_eq!(decode_road_pressures(TARGET, RX, &ROAD[..5]),
+    fn compass_can_experiment_with_reference_layout() {
+        let target = TpmsTarget::JeepCompass2014Wcm;
+        let mode = ReadMode::ExperimentalCompass;
+        assert_eq!(read_compatibility(target, mode), Ok(ReadCompatibility::ExperimentalReadOnly));
+        assert_eq!(decode_road_pressures(target, mode, RX, &ROAD).unwrap()
+            .map(|sample| sample.raw_psi), [33, 32, 33, 30]);
+        assert_eq!(decode_sensor(target, mode, RX, 1, &[0x61, 0x20, 33, 0x55, 1, 0xa3])
+            .unwrap().pressure.raw_psi, 33);
+        assert_eq!(decode_faults(target, mode, RX, &FAULTS).unwrap()[1].code_string(), "C0077");
+        // These are Grand Cherokee fixtures, NOT a Compass capture.
+        use super::super::super::{availability, TpmsAvailability, TpmsOperation};
+        assert_eq!(availability(Some(target), TpmsOperation::ReadPressures),
+            TpmsAvailability::UnverifiedTransport);
+        assert_eq!(availability(Some(target), TpmsOperation::RegisterSensorIds),
+            TpmsAvailability::WritesDisabled);
+    }
+
+    #[test]
+    fn experimental_mode_retains_strict_response_checks() {
+        let target = TpmsTarget::JeepCompass2014Wcm;
+        let mode = ReadMode::ExperimentalCompass;
+        assert_eq!(decode_road_pressures(target, mode, 0x501, &ROAD),
+            Err(ProtocolError::UnexpectedSender));
+        assert_eq!(decode_road_pressures(target, mode, RX, &ROAD[..5]),
             Err(ProtocolError::InvalidLength));
-        assert_eq!(decode_road_pressures(TARGET, RX, &[0x61, 0x3b, 1, 2, 3, 4, 5]),
-            Err(ProtocolError::InvalidLength));
-        assert_eq!(decode_sensor(TARGET, RX, 2, &[0x61, 0x20, 1, 2, 3, 4]),
+        assert_eq!(decode_sensor(target, mode, RX, 2, &[0x61, 0x20, 1, 2, 3, 4]),
             Err(ProtocolError::UnexpectedResponse));
-        assert_eq!(decode_sensor(TARGET, RX, 0, &[]), Err(ProtocolError::InvalidSlot));
-        assert_eq!(decode_sensor(TARGET, RX, 6, &[]), Err(ProtocolError::InvalidSlot));
+        assert_eq!(decode_faults(target, mode, RX, &[0x7f, 0x18, 0x78]),
+            Err(ProtocolError::NegativeResponse { service: 0x18, code: 0x78 }));
+        for other in [TpmsTarget::ToyotaChr2023, TpmsTarget::ToyotaCorolla2022, TARGET] {
+            assert_eq!(read_compatibility(other, mode), Err(ProtocolError::UnsupportedProfile));
+        }
+        assert_eq!(read_compatibility(target, ReadMode::ReferenceOnly),
+            Err(ProtocolError::UnsupportedProfile));
+    }
+
+    #[test]
+    fn rejects_malformed_or_unrelated_pressure_reply() {
+        assert_eq!(decode_road_pressures(TARGET, ReadMode::ReferenceOnly, RX, &ROAD[..5]),
+            Err(ProtocolError::InvalidLength));
+        assert_eq!(decode_road_pressures(TARGET, ReadMode::ReferenceOnly, RX, &[0x61, 0x3b, 1, 2, 3, 4, 5]),
+            Err(ProtocolError::InvalidLength));
+        assert_eq!(decode_sensor(TARGET, ReadMode::ReferenceOnly, RX, 2, &[0x61, 0x20, 1, 2, 3, 4]),
+            Err(ProtocolError::UnexpectedResponse));
+        assert_eq!(decode_sensor(TARGET, ReadMode::ReferenceOnly, RX, 0, &[]), Err(ProtocolError::InvalidSlot));
+        assert_eq!(decode_sensor(TARGET, ReadMode::ReferenceOnly, RX, 6, &[]), Err(ProtocolError::InvalidSlot));
     }
 
     #[test]
     fn preserves_negative_and_pending_responses() {
-        assert_eq!(decode_road_pressures(TARGET, RX, &[0x7f, 0x21, 0x33]),
+        assert_eq!(decode_road_pressures(TARGET, ReadMode::ReferenceOnly, RX, &[0x7f, 0x21, 0x33]),
             Err(ProtocolError::NegativeResponse { service: 0x21, code: 0x33 }));
-        assert_eq!(decode_faults(TARGET, RX, &[0x7f, 0x18, 0x78]),
+        assert_eq!(decode_faults(TARGET, ReadMode::ReferenceOnly, RX, &[0x7f, 0x18, 0x78]),
             Err(ProtocolError::NegativeResponse { service: 0x18, code: 0x78 }));
-        assert_eq!(decode_faults(TARGET, RX, &[0x7f, 0x21, 0x78]),
+        assert_eq!(decode_faults(TARGET, ReadMode::ReferenceOnly, RX, &[0x7f, 0x21, 0x78]),
             Err(ProtocolError::UnexpectedResponse));
     }
 
     #[test]
     fn recorded_faults_preserve_status() {
-        let faults = decode_faults(TARGET, RX, &FAULTS).unwrap();
+        let faults = decode_faults(TARGET, ReadMode::ReferenceOnly, RX, &FAULTS).unwrap();
         assert_eq!(faults.len(), 2);
         assert_eq!(faults[0].code_string(), "B2102");
         assert_eq!(faults[1].code_string(), "C0077");
@@ -185,11 +252,11 @@ mod tests {
 
     #[test]
     fn fault_count_must_match_and_padding_is_not_a_record() {
-        assert_eq!(decode_faults(TARGET, RX, &FAULTS[..7]), Err(ProtocolError::InvalidLength));
+        assert_eq!(decode_faults(TARGET, ReadMode::ReferenceOnly, RX, &FAULTS[..7]), Err(ProtocolError::InvalidLength));
         let mut extra = FAULTS.to_vec();
         extra.extend_from_slice(&[0x50, 0x20, 0x00]);
-        assert_eq!(decode_faults(TARGET, RX, &extra), Err(ProtocolError::InvalidLength));
-        assert_eq!(decode_faults(TARGET, RX, &[0x58, 0]).unwrap().len(), 0);
-        assert_eq!(decode_faults(TARGET, RX, &[0x58]), Err(ProtocolError::InvalidLength));
+        assert_eq!(decode_faults(TARGET, ReadMode::ReferenceOnly, RX, &extra), Err(ProtocolError::InvalidLength));
+        assert_eq!(decode_faults(TARGET, ReadMode::ReferenceOnly, RX, &[0x58, 0]).unwrap().len(), 0);
+        assert_eq!(decode_faults(TARGET, ReadMode::ReferenceOnly, RX, &[0x58]), Err(ProtocolError::InvalidLength));
     }
 }
