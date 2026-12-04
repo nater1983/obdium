@@ -1,3 +1,4 @@
+import { faultSlot, faultSnapshot, compareFaults } from "./tpms-faults.mjs";
 import { decodeIdentifierRecords, summarizeIdentifiers, identifierSnapshot, compareIdentifierSnapshots } from "./tpms-identifiers.mjs";
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -33,6 +34,7 @@ let generation = 0;
 // Identical records do not establish sensor age or health.
 let previousSensorRecords = null;
 let previousIdentifierRecords = null;
+let previousFaultRecords = null;
 function sensorRecords(trace) {
   if (trace.reconnectRequired || trace.modulePartNumber !== "05026218AQ" ||
       !Array.isArray(trace.candidatePressuresPsi) || trace.candidatePressuresPsi.length !== 4 ||
@@ -75,6 +77,7 @@ function update() {
   copy.disabled = busy || !output.value;
 }
 function clearVehicle() {
+  previousFaultRecords = null;
   previousSensorRecords = null;
   previousIdentifierRecords = null;
   supported = false;
@@ -100,6 +103,7 @@ listen("vehicle-details", ({ payload }) => {
   const model = String(payload.model || "").trim().toLowerCase();
   supported = make === "jeep" && model === "compass" && Number(payload.year) === 2014;
   if (!supported) {
+    previousFaultRecords = null;
     previousSensorRecords = null;
     previousIdentifierRecords = null;
   }
@@ -117,6 +121,8 @@ run.addEventListener("click", async () => {
   const started = generation;
   const baseline = previousSensorRecords;
   const identifierBaseline = previousIdentifierRecords;
+  const faultBaseline = previousFaultRecords;
+  previousFaultRecords = null;
   previousSensorRecords = null;
   previousIdentifierRecords = null;
   const researchIdentifiers = research.checked && !research.disabled;
@@ -135,6 +141,16 @@ run.addEventListener("click", async () => {
       identifierSnapshot(decodeIdentifierRecords(trace.additionalReads ?? [])) : null;
     const identifierChanges = compareIdentifierSnapshots(identifierBaseline, currentIdentifiers);
     previousIdentifierRecords = currentIdentifiers;
+    const faultRead = (trace.additionalReads ?? []).find(r => r.operation === "Module trouble codes");
+    const currentFaults = started === generation && supported && !trace.reconnectRequired &&
+      trace.modulePartNumber === "05026218AQ" ? faultSnapshot(faultRead) : null;
+    const faultChanges = compareFaults(faultBaseline, currentFaults);
+    previousFaultRecords = currentFaults;
+    const faultComparison = faultChanges ? [
+      faultChanges.added.length ? "Newly reported: " + faultChanges.added.join(", ") : "",
+      faultChanges.absent.length ? "No longer reported: " + faultChanges.absent.join(", ") : "",
+      faultChanges.statusChanged.length ? "Raw status changed: " + faultChanges.statusChanged.join(", ") : ""
+    ].filter(Boolean).join("; ") || "No changes in returned codes or raw statuses." : "";
     const lines = ["Live TPMS candidate scan", "Protocol: " + (trace.protocol ?? "unknown"), ""];
     for (const entry of trace.entries) {
       lines.push("> " + entry.command, entry.response.replaceAll("\r", "\n") || "(empty)",
@@ -156,6 +172,7 @@ run.addEventListener("click", async () => {
     if (identifierChanges) lines.push("Raw identifier comparison with previous complete scan: " +
       identifierChanges.map((changed,i) => "0x" + (0x30+i).toString(16).toUpperCase() + " " + (changed ? "changed" : "unchanged")).join(", ") +
       " (not proof of sensor registration)");
+    if (faultComparison) lines.push("DTC comparison with previous valid read: " + faultComparison + " (not active/history interpretation)");
     lines.push(trace.outcome);
     output.value = lines.join("\n");
     status.textContent = trace.outcome;
@@ -178,13 +195,16 @@ run.addEventListener("click", async () => {
       }
     }
     if (started === generation && !trace.reconnectRequired && trace.candidatePressuresPsi) {
-      const faultRead = reads.find(r => r.operation === "Module trouble codes");
-      if (faultRead?.observation?.result?.kind === "faults") {
-        const codes = faultRead.observation.result.data;
-        faults.textContent = codes.length ? "Candidate module trouble codes: " + codes.map(f =>
-          f.code + (trace.modulePartNumber === "05026218AQ" && f.code === "C1504" ? " — Tire pressure sensor 4 internal fault" : "") + " (status 0x" + f.rawStatus.toString(16).toUpperCase().padStart(2,"0") + ")").join(" · ") :
-          "Module returned zero fault records (reference decoding).";
-      } else if (faultRead) faults.textContent = "Module trouble codes: unavailable (" + faultRead.error + ")";
+      const codes = currentFaults;
+      const hexStatus = n => "0x" + n.toString(16).toUpperCase().padStart(2,"0");
+      if (codes !== null) {
+        faults.textContent = (codes.length ? "Candidate module trouble codes: " + codes.map(f => {
+          const slot = faultSlot(trace.modulePartNumber, f.code);
+          return f.code + (slot === null ? "" : " — Tire pressure sensor " + slot + " internal fault") +
+            " (raw status " + hexStatus(f.rawStatus) + ")";
+        }).join(" · ") : "Module returned zero fault records (reference decoding).") +
+          (faultComparison ? " Previous valid read: " + faultComparison : "");
+      } else if (faultRead) faults.textContent = "Module trouble codes: unavailable (" + (faultRead.error ?? "unvalidated response") + ")";
       trace.candidatePressuresPsi.forEach((psi, i) => {
         const tile = document.createElement("div");
         tile.className = "tpms-slot";
@@ -216,10 +236,19 @@ run.addEventListener("click", async () => {
           raw.textContent = "Raw status: " + hex(sample?.rawStatus) + " · Fault: " + hex(diagnostic?.rawFaultBits) + " · Warning: " + hex(diagnostic?.rawWarningBits);
           tile.append(raw);
         }
+        const reported = codes?.filter(f => faultSlot(trace.modulePartNumber, f.code) === i + 1) ?? [];
+        if (reported.length) {
+          const faultNote = document.createElement("p");
+          faultNote.textContent = "WCM-reported sensor fault: " + reported.map(f =>
+            f.code + " (raw status " + hexStatus(f.rawStatus) + ")").join(", ") +
+            ". Active/history state and wheel location unverified.";
+          tile.append(faultNote);
+        }
         slots.append(tile);
       });
     }
   } catch (error) {
+    previousFaultRecords = null;
     previousSensorRecords = null;
     previousIdentifierRecords = null;
     status.textContent = "Scan failed: " + String(error);

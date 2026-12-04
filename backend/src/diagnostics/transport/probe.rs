@@ -810,6 +810,68 @@ mod live_scan_tests {
     }
 
     #[test]
+    fn compass_two_fault_capture_reassembles_multiframe_dtc_response() {
+        let mut expected = LIVE_CAPTURE.to_vec();
+        for (command, reply) in &mut expected {
+            *reply = match *command {
+                PRESSURE_REQUEST => "500 06 61 3B 22 22 24 21 C0\r",
+                "0221200000000000" => "500 07 61 20 22 51 FF A1 C2\r",
+                "0221250000000000" => "500 04 61 25 00 00 FF A1 C2\r",
+                "0221210000000000" => "500 07 61 21 22 4B FF A1 C2\r",
+                "0221260000000000" => "500 04 61 26 00 00 FF A1 C2\r",
+                "0221220000000000" => "500 07 61 22 24 55 FF 81 C2\r",
+                "0221270000000000" => "500 04 61 27 00 00 FF 81 C2\r",
+                "041800FF00000000" => "500 10 08 58 02 55 03 20 55\r500 21 04 E0 0E 32 05 01 30\r",
+                _ => *reply,
+            };
+        }
+        // Preserve response shape and padding; replace private identifier bytes.
+        let restore = expected.iter().position(|(command, _)| *command == "ATD").unwrap();
+        expected.splice(restore..restore, [
+            ("0221300000000000", "500 06 61 30 A1 23 45 67 30\r"),
+            ("0221310000000000", "500 06 61 31 B2 34 56 78 30\r"),
+            ("0221320000000000", "500 06 61 32 F3 45 67 89 30\r"),
+            ("0221330000000000", "500 06 61 33 01 02 03 04 30\r"),
+        ]);
+        let mut replies = expected.into_iter();
+        let trace = run_live_scan(true, |cmd, raw| {
+            let (command, reply) = replies.next().expect("unexpected extra command");
+            assert_eq!(cmd, command);
+            raw.extend_from_slice(reply.as_bytes());
+            Ok(())
+        });
+        assert!(replies.next().is_none());
+        assert!(!trace.reconnect_required, "{}", trace.outcome);
+        assert_eq!(trace.module_part_number.as_deref(), Some(CAPTURED_PART));
+        assert_eq!(trace.candidate_pressures_psi, Some([34, 34, 36, 33]));
+        assert_eq!(trace.pressure_agreement, [Some(true); 4]);
+        assert_eq!(trace.additional_reads.len(), 13);
+        assert!(trace.additional_reads.iter().all(|r| r.error.is_none() && r.observation.is_some()));
+        let observation = trace.additional_reads[8].observation.as_ref().unwrap();
+        assert!(!observation.verified);
+        assert_eq!(observation.raw_pdu, vec![0x58, 2, 0x55, 3, 0x20, 0x55, 4, 0xe0]);
+        let ReadResult::Faults(faults) = &observation.result else { panic!("expected fault records") };
+        assert_eq!(faults.len(), 2);
+        assert_eq!((faults[0].code.as_str(), faults[0].raw_status), ("C1503", 0x20));
+        assert_eq!((faults[1].code.as_str(), faults[1].raw_status), ("C1504", 0xe0));
+        for (i, (pressure, temperature, status, fault)) in [
+            (34, 31, 0xa1, 0), (34, 25, 0xa1, 0),
+            (36, 35, 0x81, 0), (33, 39, 0x03, 0x40),
+        ].into_iter().enumerate() {
+            let observation = trace.additional_reads[i * 2].observation.as_ref().unwrap();
+            let ReadResult::Sensors(sensors) = &observation.result else { panic!("expected sensors") };
+            assert_eq!(sensors[0].raw_pressure, Some(pressure));
+            assert_eq!(sensors[0].candidate_temperature_c, Some(temperature));
+            assert_eq!(sensors[0].raw_status, Some(status));
+            assert_eq!(sensors[0].sensor_id, None);
+            let diagnostic = trace.additional_reads[i * 2 + 1].observation.as_ref().unwrap();
+            assert_eq!(diagnostic.raw_pdu, vec![0x61, 0x25 + i as u8, fault, 0]);
+        }
+        assert_eq!(trace.additional_reads[12].observation.as_ref().unwrap().raw_pdu,
+            vec![0x61, 0x33, 1, 2, 3, 4]);
+    }
+
+    #[test]
     fn research_security_denial_stops_without_unlock_or_retry() {
         let trace = run_live_scan(true, |cmd, raw| {
             let reply = if cmd == "0221300000000000" {
