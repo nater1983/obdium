@@ -16,6 +16,7 @@
     <script type="module" src="scripts/readiness.js"></script>
     <script type="module" src="scripts/dtcs.js"></script>
     <script type="module" src="scripts/tpms.js"></script>
+    <script type="module" src="scripts/throttle.js"></script>
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="layout.css" />
     <link rel="stylesheet" href="scrollbar.css" />
@@ -31,6 +32,7 @@
     <link rel="stylesheet" href="components/pid-list.css" />
     <link rel="stylesheet" href="components/dtcs.css" />
     <link rel="stylesheet" href="components/tpms.css" />
+    <link rel="stylesheet" href="components/throttle.css" />
 
     <link rel="stylesheet" href="fonts.css" />
   </head>
@@ -138,6 +140,16 @@
           fill="none" stroke="currentColor" stroke-width="1.9"
           stroke-linecap="round" stroke-linejoin="round" class="sidebar-button-img">
           <path d="M6 4 3 7v10l3 3M18 4l3 3v10l-3 3M6 20h12M9 20v2M15 20v2M12 6v7M12 16h.01"/>
+        </svg>
+      </button>
+      <button class="sidebar-button" id="throttle-sidebar-button"
+        data-tooltip="THROTTLE BODY RELEARN" data-screen="view-throttle" aria-label="Throttle Body Relearn">
+        <svg xmlns="http://www.w3.org/2000/svg" width="30" viewBox="0 0 24 24"
+          fill="none" stroke="currentColor" stroke-width="1.9"
+          stroke-linecap="round" stroke-linejoin="round" class="sidebar-button-img">
+          <rect x="2" y="4" width="20" height="16" rx="3"/>
+          <circle cx="12" cy="12" r="6"/>
+          <path d="m8 16 8-8M12 2v2m0 16v2"/>
         </svg>
       </button>
       <button
@@ -675,6 +687,40 @@
               <summary>Live diagnostic transcript</summary>
               <textarea id="tpms-probe-output" readonly rows="12" aria-label="Recorded adapter request and response transcript"></textarea>
             </details>
+          </section>
+        </div>
+      </div>
+
+      <div id="view-throttle" class="screen" style="display: none">
+        <div class="screen-label">THROTTLE BODY RELEARN</div>
+        <div class="throttle-scroll">
+          <section class="throttle-panel">
+            <h2>Electronic Throttle Control (ETC)</h2>
+            <p id="throttle-connection">Not connected</p>
+            <p id="throttle-vehicle">Waiting for vehicle identification</p>
+            <p class="throttle-muted">Read-only engine diagnostics. Initial live validation targets the 2014 Jeep Compass. Engine and manufacturer-specific relearn compatibility are not verified.</p>
+            <label class="throttle-confirm"><input type="checkbox" id="throttle-confirm" disabled />
+              Vehicle safely parked, parking brake applied, ignition on, engine off.</label>
+            <div class="button-row throttle-actions">
+              <button id="throttle-scan" class="btn" disabled>SCAN THROTTLE BODY</button>
+              <button id="throttle-copy" class="btn" disabled>COPY REPORT</button>
+            </div>
+            <p id="throttle-status" role="status" aria-live="polite">Connect normally to begin.</p>
+            <p id="throttle-responder" class="throttle-muted"></p>
+            <div id="throttle-readings" class="throttle-readings"></div>
+            <p class="throttle-muted">One-shot readings, not a continuous stream. Absolute throttle and pedal positions need not read zero when released. Missing readings are not zero.</p>
+            <details>
+              <summary>Decoded diagnostic report</summary>
+              <textarea id="throttle-report" readonly rows="12" aria-label="Decoded throttle diagnostic report"></textarea>
+            </details>
+          </section>
+          <section class="throttle-panel">
+            <h2>ETC Relearn</h2>
+            <p>PCM identity and manufacturer-specific relearn commands are not yet verified.</p>
+            <p class="throttle-muted">No ECU writes, resets or relearn requests are available in this build.</p>
+            <div class="button-row throttle-actions">
+              <button class="btn" id="throttle-relearn" disabled>START THROTTLE BODY RELEARN</button>
+            </div>
           </section>
         </div>
       </div>

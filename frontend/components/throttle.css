@@ -1,0 +1,16 @@
+/* Independent service screen, styled consistently with the TPMS panel. */
+#view-throttle .throttle-scroll { overflow-y: auto; min-height: 0; padding-right: 8px; }
+#view-throttle .throttle-panel { background: #191919; border: 1px solid #303030; border-radius: 8px; padding: 14px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px; }
+#view-throttle h2 { font-size: 1rem; }
+#view-throttle h3 { font-size: .9rem; }
+#view-throttle p, #view-throttle label { font-size: .85rem; line-height: 1.5; overflow-wrap: anywhere; }
+#view-throttle .throttle-muted { color: #b1aab9; font-size: .78rem; }
+#view-throttle .throttle-actions { flex-wrap: wrap; }
+#view-throttle .throttle-actions .btn { width: auto; min-width: 120px; height: auto; min-height: 32px; padding: 8px 12px; margin: 0; font-size: .77rem; background-color: #303030; }
+#view-throttle .throttle-actions .btn:not(:disabled):hover { background-color: #454545; }
+#view-throttle .throttle-readings { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+#view-throttle .throttle-reading { min-width: 0; border: 1px solid #404040; background: #222; border-radius: 6px; padding: 12px; }
+#view-throttle .throttle-value { font-size: 1.1rem; font-weight: 700; margin: 5px 0; }
+#view-throttle .throttle-confirm { display: flex; gap: 8px; align-items: flex-start; }
+#view-throttle .throttle-confirm input { flex: 0 0 auto; margin-top: 4px; }
+#view-throttle #throttle-report { width: 100%; resize: vertical; background: #101010; color: #ddd; border: 1px solid #444; padding: 10px; font: .8rem monospace; white-space: pre; }
