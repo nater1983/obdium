@@ -84,7 +84,6 @@ run.addEventListener("click", async () => {
   if (run.disabled) return;
   const started = generation;
   const researchIdentifiers = research.checked && !research.disabled;
-  research.checked = false;
   busy = true;
   clearResults();
   output.value = "";
