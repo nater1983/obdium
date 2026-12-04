@@ -24,11 +24,15 @@ pub async fn throttle_inspect_pcm(confirmed: bool) -> Result<obdium::service::th
     tokio::task::spawn_blocking(|| {
         let obd = ACTIVE_OBD.lock().map_err(|e| e.to_string())?.clone()
             .ok_or("No active connection")?;
-        let result = obdium::diagnostics::transport::throttle::inspect_pcm(obd.as_ref());
+        let mut report = obdium::diagnostics::transport::throttle::inspect_pcm(obd.as_ref())?;
         let active = ACTIVE_OBD.lock().map_err(|e| e.to_string())?;
         if !active.as_ref().is_some_and(|current| Arc::ptr_eq(current, &obd)) {
-            return Err("Connection changed during PCM scan".into());
+            // Preserve the historical transcript, not live authorization.
+            report.reconnect_required = true;
+            if report.error.is_none() {
+                report.error = Some("Connection changed during PCM scan".into());
+            }
         }
-        result
+        Ok(report)
     }).await.map_err(|e| e.to_string())?
 }

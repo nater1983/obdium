@@ -27,6 +27,9 @@ pub struct Report {
     pub queries: Vec<Query>,
     pub trace: Vec<TraceEntry>,
     pub relearn_enabled: bool,
+    pub error: Option<String>,
+    pub reconnect_required: bool,
+    pub last_exchange_complete: bool,
 }
 
 type Replies = BTreeMap<u32, Vec<u8>>;
@@ -114,7 +117,8 @@ pub(crate) fn scan(mut exchange: impl FnMut(&str) -> Result<(String, Replies), S
         ("07", 0x47, "Pending emissions DTCs"), ("0A", 0x4a, "Permanent emissions DTCs")] {
         queries.push(observe(command, name, query(command)?, |pdu| decode_codes(pdu, sid))?);
     }
-    Ok(Report { queries, trace, relearn_enabled: false })
+    Ok(Report { queries, trace, relearn_enabled: false, error: None,
+        reconnect_required: false, last_exchange_complete: true })
 }
 
 #[cfg(test)]

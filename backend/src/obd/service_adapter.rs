@@ -12,8 +12,8 @@ impl OBD {
             Some(port) => crate::diagnostics::transport::throttle::inspect_port(port.as_mut()),
             None => return Err("No active adapter connection".into()),
         };
-        if result.is_err() { self.disconnect(); }
-        result
+        if result.reconnect_required { self.disconnect(); }
+        Ok(result)
     }
 }
 

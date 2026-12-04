@@ -17,6 +17,7 @@ let vehicle = null;
 let responding = false;
 let busy = false;
 let generation = 0;
+let historicalPcmReport = false;
 
 function eligible() {
   return connection !== null && connection !== "DEMO MODE" && responding
@@ -38,7 +39,7 @@ function invalidate() {
   pcmResults.replaceChildren();
   checks.replaceChildren();
   responder.textContent = "";
-  report.value = "";
+  if (!historicalPcmReport) report.value = "";
 }
 
 function idleStatus() {
@@ -65,7 +66,7 @@ async function onConnection({ payload }) {
   connection = next;
   responding = nextResponding;
   byId("throttle-connection").textContent = next ? "Adapter: " + next : "Not connected";
-  if (!busy) status.textContent = idleStatus();
+  if (!busy) status.textContent = historicalPcmReport ? "Previous PCM failure report retained; copy before starting another scan." : idleStatus();
   update();
 }
 
@@ -133,10 +134,20 @@ async function scan(inspectPcm) {
   checks.replaceChildren();
   responder.textContent = "";
   report.value = "";
+  historicalPcmReport = false;
   status.textContent = inspectPcm ? "Reading PCM identification and emissions faults…" : "Scanning supported engine PIDs…";
   update();
   try {
     const snapshot = await invoke(inspectPcm ? "throttle_inspect_pcm" : "throttle_scan_live", { confirmed: confirm.checked });
+    if (inspectPcm && (snapshot.error || snapshot.reconnectRequired || started !== generation || !eligible())) {
+      historicalPcmReport = true;
+      report.value = JSON.stringify({ vehicle: label, capturedAt: new Date().toISOString(),
+        ...snapshot, historical: true }, null, 2);
+      status.textContent = "PCM scan stopped: " + (snapshot.error || "Connection changed") +
+        (snapshot.reconnectRequired ? ". Reconnect before retrying." : ". Review the copied report.");
+      report.closest("details").open = true;
+      return;
+    }
     if (started !== generation || !eligible()) {
       status.textContent = "Scan discarded: vehicle connection or scan prerequisites changed.";
       return;
@@ -175,7 +186,12 @@ async function scan(inspectPcm) {
     report.value = JSON.stringify({ vehicle: label, capturedAt: new Date().toISOString(), ...snapshot }, null, 2);
     status.textContent = "Read-only scan complete: " + count + " of " + snapshot.readings.length + " measurements available.";
   } catch (error) {
-    if (started === generation) {
+    if (inspectPcm) {
+      historicalPcmReport = true;
+      report.value = JSON.stringify({ vehicle: label, capturedAt: new Date().toISOString(),
+        error: String(error), historical: true }, null, 2);
+      status.textContent = "PCM scan failed: " + String(error) + ". Copy the report.";
+    } else if (started === generation) {
       status.textContent = "Scan failed: " + String(error) + ". Check connection before retrying.";
       report.value = JSON.stringify({ vehicle: label, error: String(error) }, null, 2);
     } else {
@@ -189,7 +205,7 @@ async function scan(inspectPcm) {
   pcmResults.replaceChildren();
   checks.replaceChildren();
       responder.textContent = "";
-      report.value = "";
+      if (!historicalPcmReport) report.value = "";
     }
     update();
   }

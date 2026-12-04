@@ -1,6 +1,7 @@
 //! Separate read-only PCM emissions identity/fault scan. No CAN configuration changes.
-use super::{can_text::parse_frames, exchange, exchange_capture, parse_protocol,
-    AdapterQuery, PollPause, SERIAL_TIMEOUT};
+use super::{can_text::parse_frames, exchange_capture, parse_protocol,
+    PollPause, SERIAL_TIMEOUT};
+use crate::service::throttle::live::TraceEntry;
 use crate::{OBD, PAUSE_OBD_COUNT};
 use crate::diagnostics::isotp::reassembly::{reassemble, Addressing};
 use crate::service::throttle::identity::{self, Report};
@@ -34,23 +35,70 @@ fn payloads(command: &str, response: &str) -> Result<BTreeMap<u32, Vec<u8>>, Str
     }).collect()
 }
 
-pub(crate) fn inspect_port(port: &mut dyn SerialPort) -> Result<Report, String> {
+/// Record every attempted exchange before decoding, including partial replies.
+fn capture(port: &mut dyn SerialPort, command: &str, trace: &mut Vec<TraceEntry>,
+    complete: &mut bool) -> Result<String, String>
+{
+    *complete = false;
+    let mut bytes = Vec::new();
+    let result = exchange_capture(port, format!("{command}\r").as_bytes(), &mut bytes);
+    let response = String::from_utf8_lossy(&bytes).into_owned();
+    trace.push(TraceEntry { command: command.into(), response: response.clone() });
+    result.map_err(|e| format!("{e:?}"))?;
+    *complete = true;
+    Ok(response)
+}
+
+pub(crate) fn inspect_port(port: &mut dyn SerialPort) -> Report {
     let previous_timeout = port.timeout();
+    let mut trace = Vec::new();
+    let mut last_exchange_complete = false;
+    let mut reconnect_required = false;
     let result = (|| {
         port.set_timeout(SERIAL_TIMEOUT).map_err(|e| e.to_string())?;
-        let protocol = exchange(port, AdapterQuery::ProtocolNumber)
-            .and_then(|response| parse_protocol(&response)).map_err(|e| format!("{e:?}"))?;
+        let response = capture(port, "ATDPN", &mut trace, &mut last_exchange_complete)
+            .map_err(|e| { reconnect_required = true; format!("ATDPN: {e}") })?;
+        let protocol = parse_protocol(&response).map_err(|e| format!("ATDPN: {e:?}"))?;
         if protocol.0 != 6 { return Err("PCM scan requires active 11-bit/500 kbps CAN".into()); }
         identity::scan(|command| {
-            let mut bytes = Vec::new();
-            exchange_capture(port, format!("{command}\r").as_bytes(), &mut bytes).map_err(|e| format!("{e:?}"))?;
-            let response = String::from_utf8(bytes).map_err(|_| "Invalid adapter text".to_owned())?;
-            let decoded = payloads(command, &response)?;
+            let response = capture(port, command, &mut trace, &mut last_exchange_complete)
+                .map_err(|e| { reconnect_required = true; e })?;
+            let decoded = payloads(command, &response).map_err(|e| {
+                // Incomplete or ambiguous framing may leave late CAN replies.
+                reconnect_required = true;
+                e
+            })?;
             Ok((response, decoded))
         })
     })();
-    port.set_timeout(previous_timeout).map_err(|e| format!("Timeout restoration failed: {e}"))?;
-    result
+    // Never resume ordinary polling with unread bytes or an unrestored timeout.
+    let mut cleanup_error = None;
+    match port.bytes_to_read() {
+        Ok(0) => (),
+        Ok(_) => { reconnect_required = true; cleanup_error = Some("Unread adapter bytes after scan".to_owned()); }
+        Err(e) => { reconnect_required = true; cleanup_error = Some(format!("Adapter state check failed: {e}")); }
+    }
+    if let Err(e) = port.set_timeout(previous_timeout) {
+        reconnect_required = true;
+        cleanup_error = Some(format!("Timeout restoration failed: {e}"));
+    }
+    let mut report = match result {
+        Ok(report) => report,
+        Err(error) => Report {
+            queries: Vec::new(), trace: Vec::new(), relearn_enabled: false,
+            error: Some(error), reconnect_required: false, last_exchange_complete: false,
+        },
+    };
+    if let Some(error) = cleanup_error {
+        report.error = Some(match report.error.take() {
+            Some(original) => format!("{original}; {error}"),
+            None => error,
+        });
+    }
+    report.trace = trace;
+    report.reconnect_required = reconnect_required;
+    report.last_exchange_complete = last_exchange_complete;
+    report
 }
 
 #[cfg(test)]
