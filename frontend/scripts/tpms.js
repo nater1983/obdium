@@ -1,3 +1,4 @@
+import { decodeIdentifierRecords, summarizeIdentifiers } from "./tpms-identifiers.mjs";
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const byId = id => document.getElementById(id);
@@ -13,6 +14,7 @@ const faults = byId("tpms-faults");
 const readSummary = byId("tpms-read-summary");
 const identifierResults = byId("tpms-identifier-results");
 const identifierList = byId("tpms-identifier-list");
+const identifierSummary = byId("tpms-identifier-summary");
 function clearResults() {
   slots.replaceChildren();
   moduleInfo.textContent = "";
@@ -20,6 +22,7 @@ function clearResults() {
   identifierResults.hidden = true;
   identifierResults.open = false;
   identifierList.replaceChildren();
+  identifierSummary.textContent = "";
   faults.textContent = "Module trouble codes: not read.";
 }
 let connection = null;
@@ -47,21 +50,20 @@ function sensorRecords(trace) {
   const fault = reads.find(r => r.operation === "Module trouble codes");
   return fault?.observation && !fault.error ? records : null;
 }
-function formatIdentifier(data) {
-  if (!Array.isArray(data) || data.length !== 4 || !data.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) return null;
-  return data.map(n => n.toString(16).toUpperCase().padStart(2, "0")).join("");
-}
 function showIdentifierResults(reads) {
   identifierResults.hidden = false;
-  for (let id = 0x30; id <= 0x33; id++) {
-    const label = "Unclassified identifier 0x" + id.toString(16).toUpperCase();
-    const read = reads.find(r => r.operation === label);
-    const result = read?.observation?.result;
-    const value = result?.kind === "raw" ? formatIdentifier(result.data) : null;
+  const records = decodeIdentifierRecords(reads);
+  const summary = summarizeIdentifiers(records);
+  for (const record of records) {
     const item = document.createElement("li");
-    item.textContent = label + ": " + (value === null ? (read?.error ?? "Not read or unavailable") : "0x" + value + " (unverified)");
+    const label = "0x" + record.lid.toString(16).toUpperCase();
+    item.textContent = label + ": " + (record.hex === null ? record.error :
+      "0x" + record.hex + " · " + record.decimal + " unsigned decimal (unverified)");
     identifierList.append(item);
   }
+  identifierSummary.textContent = summary.received + "/4 records available; " +
+    summary.distinct + " distinct returned values." +
+    (summary.repeated ? " Repeated raw values detected; this does not establish duplicate installed sensor IDs." : "");
 }
 function update() {
   run.disabled = busy || !connection || connection === "DEMO MODE" || !supported || !confirm.checked;

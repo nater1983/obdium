@@ -677,8 +677,9 @@
             <p id="tpms-faults">Module trouble codes: not read.</p>
             <p class="tpms-muted">Candidate readings are not verified tire measurements or mapped wheel positions. Check actual pressure with a gauge.</p>
             <details id="tpms-identifier-results" hidden>
-              <summary>Unclassified WCM identifier records</summary>
-              <p class="tpms-muted">These four-byte records are not confirmed TPMS sensor IDs or wheel assignments. Hexadecimal values are shown in received byte order. Keep identifiers and the full transcript private.</p>
+              <summary>Candidate TPMS identifiers (unverified WCM records)</summary>
+              <p class="tpms-muted">These four-byte records are potential TPMS IDs, not confirmed sensor IDs or wheel assignments. Decimal values interpret the received bytes as an unsigned big-endian integer; actual ID byte order is unverified. No verified manufacturer or model field is available. Keep identifiers and the full transcript private.</p>
+              <p id="tpms-identifier-summary"></p>
               <ul id="tpms-identifier-list"></ul>
             </details>
             <details>
