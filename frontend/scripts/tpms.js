@@ -26,6 +26,27 @@ let connection = null;
 let supported = false;
 let busy = false;
 let generation = 0;
+// In-memory baseline for the immediately preceding complete scan only.
+// Identical records do not establish sensor age or health.
+let previousSensorRecords = null;
+function sensorRecords(trace) {
+  if (trace.reconnectRequired || trace.modulePartNumber !== "05026218AQ" ||
+      !Array.isArray(trace.candidatePressuresPsi) || trace.candidatePressuresPsi.length !== 4 ||
+      !trace.pressureAgreement?.every(v => v === true) || trace.pressureAgreement.length !== 4) return null;
+  const reads = trace.additionalReads ?? [];
+  const records = [];
+  for (let i = 0; i < 4; i++) {
+    const sample = reads.find(r => r.operation === "Sensor slot " + (i + 1));
+    const diag = reads.find(r => r.operation === "Slot " + (i + 1) + " diagnostics");
+    const pdu = sample?.observation?.rawPdu;
+    if (sample?.error || diag?.error || !diag?.observation || !Array.isArray(pdu) ||
+        ![6, 7].includes(pdu.length) || pdu[0] !== 0x61 || pdu[1] !== 0x20 + i ||
+        !pdu.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) return null;
+    records.push(pdu.slice());
+  }
+  const fault = reads.find(r => r.operation === "Module trouble codes");
+  return fault?.observation && !fault.error ? records : null;
+}
 function formatIdentifier(data) {
   if (!Array.isArray(data) || data.length !== 4 || !data.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) return null;
   return data.map(n => n.toString(16).toUpperCase().padStart(2, "0")).join("");
@@ -49,6 +70,7 @@ function update() {
   copy.disabled = busy || !output.value;
 }
 function clearVehicle() {
+  previousSensorRecords = null;
   supported = false;
   confirm.checked = false;
   research.checked = false;
@@ -71,6 +93,7 @@ listen("vehicle-details", ({ payload }) => {
   const make = String(payload.make || "").trim().toLowerCase();
   const model = String(payload.model || "").trim().toLowerCase();
   supported = make === "jeep" && model === "compass" && Number(payload.year) === 2014;
+  if (!supported) previousSensorRecords = null;
   byId("tpms-vehicle").textContent = [payload.year,payload.make,payload.model].filter(Boolean).join(" ");
   if (!busy) status.textContent = supported ? "Ready for read-only TPMS scan." : "No supported live TPMS route for this vehicle.";
   update();
@@ -83,6 +106,8 @@ copy.addEventListener("click", async () => {
 run.addEventListener("click", async () => {
   if (run.disabled) return;
   const started = generation;
+  const baseline = previousSensorRecords;
+  previousSensorRecords = null;
   const researchIdentifiers = research.checked && !research.disabled;
   busy = true;
   clearResults();
@@ -91,6 +116,10 @@ run.addEventListener("click", async () => {
   update();
   try {
     const trace = await invoke("tpms_scan_live", { confirmed: confirm.checked, researchIdentifiers });
+    const currentRecords = started === generation && supported ? sensorRecords(trace) : null;
+    const recordChanges = baseline && currentRecords ? currentRecords.map((record, i) =>
+      record.length !== baseline[i].length || record.some((byte, k) => byte !== baseline[i][k])) : null;
+    previousSensorRecords = currentRecords;
     const lines = ["Live TPMS candidate scan", "Protocol: " + (trace.protocol ?? "unknown"), ""];
     for (const entry of trace.entries) {
       lines.push("> " + entry.command, entry.response.replaceAll("\r", "\n") || "(empty)",
@@ -106,6 +135,9 @@ run.addEventListener("click", async () => {
     if (trace.pressureAgreement?.some(v => v != null)) {
       lines.push("Aggregate/individual pressure byte agreement: " + trace.pressureAgreement.map(v => v == null ? "unavailable" : v ? "match" : "different").join(", "));
     }
+    if (recordChanges) lines.push("Individual record comparison with previous complete scan: " +
+      recordChanges.map(changed => changed ? "changed" : "unchanged").join(", ") +
+      " (not a freshness or health test)");
     lines.push(trace.outcome);
     output.value = lines.join("\n");
     status.textContent = trace.outcome;
@@ -119,7 +151,8 @@ run.addEventListener("click", async () => {
         const identifiers = reads.filter(r => r.operation.startsWith("Unclassified identifier "));
         readSummary.textContent = "Diagnostic records decoded: " + normal.filter(r => r.observation != null).length + "/9; " +
           (researchIdentifiers ? "unclassified records decoded: " + identifiers.filter(r => r.observation != null).length + "/4; " : "") +
-          "normal OBD-II communication restored. Sensor identities and physical measurements remain unverified.";
+          "normal OBD-II communication restored. Sensor identities and physical measurements remain unverified." +
+          (recordChanges ? " Unchanged records do not prove stale measurements or sensor faults." : "");
         if (researchIdentifiers) showIdentifierResults(reads);
       }
     }
@@ -147,6 +180,11 @@ run.addEventListener("click", async () => {
           const comparison = document.createElement("p");
           comparison.textContent = agreement ? "Individual pressure byte matches aggregate." : "Individual pressure byte differs from aggregate; values may have updated between reads.";
           tile.append(comparison);
+        }
+        if (recordChanges) {
+          const change = document.createElement("p");
+          change.textContent = "Individual record: " + (recordChanges[i] ? "changed" : "unchanged") + " since previous complete scan.";
+          tile.append(change);
         }
         const extra = document.createElement("p");
         extra.textContent = "Temperature (candidate): " + (sample?.candidateTemperatureC == null ? "Unavailable" : sample.candidateTemperatureC + " °C");

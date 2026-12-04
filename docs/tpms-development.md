@@ -155,3 +155,9 @@ The TPMS panel reports decoded normal and research records separately, with a co
 ## Identifier research checkbox lifecycle
 
 Keep the optional research selection checked while scanning and between manually initiated scans on the same connection. Disable it during the scan and reset it on connection changes. Each scan snapshots the checkbox value before starting I/O. No changes to diagnostic requests or backend guards.
+
+## Phase 5: changing sensor measurements and consecutive scan comparison
+
+The latest 13-read Compass capture confirmed the checkbox lifecycle and successful recovery. Aggregate pressure bytes changed from 22 22 23 21 to 22 21 22 21; slots 2 and 3 also changed their individual temperature and status bytes (42/A1 and 43/A1 respectively). Slots 1 and 4 individual PDUs were unchanged. Slot 4 still reported 40 00 diagnostics and the module still returned C1504/E0. All four unclassified identifier records were unchanged. This supports the ability to observe record changes, but does not prove any sensor's RF measurement age, fault activity, ID type or wheel location. The new replay test uses the actual changing diagnostic payloads and synthetic replacement identifiers.
+
+The frontend retains only the prior complete, corroborated normal sensor scan in memory, for the recognized 05026218AQ module on the same connection. It compares complete individual PDUs (excluding CAN padding) and labels them changed or unchanged; no claim of freshness, age or fault is made. The baseline is cleared when a scan fails, becomes incomplete or loses pressure agreement, or the connection changes. A fresh connection or first scan shows no comparison. No persistent tracking, new requests, writes, sensor ID interpretation, pressure unit or checkbox changes. Rust replay and frontend runtime validation remain pending.

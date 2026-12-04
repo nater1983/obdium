@@ -744,6 +744,72 @@ mod live_scan_tests {
     }
 
     #[test]
+    fn compass_changed_measurements_decode_without_inferring_freshness() {
+        let before = replay_live_capture(false);
+        let mut expected = LIVE_CAPTURE.to_vec();
+        // The latest supplied capture changed these five responses. The
+        // other normal diagnostic records and restoration were unchanged.
+        for (command, reply) in &mut expected {
+            *reply = match *command {
+                PRESSURE_REQUEST => "500 06 61 3B 22 21 22 21 C0\r",
+                "0221210000000000" => "500 07 61 21 21 42 FF A1 C2\r",
+                "0221260000000000" => "500 04 61 26 00 00 FF A1 C2\r",
+                "0221220000000000" => "500 07 61 22 22 43 FF A1 C2\r",
+                "0221270000000000" => "500 04 61 27 00 00 FF A1 C2\r",
+                _ => *reply,
+            };
+        }
+        // Optional identifier values replaced with synthetic values.
+        let restore = expected.iter().position(|(command, _)| *command == "ATD").unwrap();
+        expected.splice(restore..restore, [
+            ("0221300000000000", "500 06 61 30 A1 23 45 67 C0\r"),
+            ("0221310000000000", "500 06 61 31 B2 34 56 78 C0\r"),
+            ("0221320000000000", "500 06 61 32 F3 45 67 89 C0\r"),
+            ("0221330000000000", "500 06 61 33 01 02 03 04 C0\r"),
+        ]);
+        let mut replies = expected.into_iter();
+        let trace = run_live_scan(true, |cmd, raw| {
+            let (command, reply) = replies.next().expect("unexpected extra command");
+            assert_eq!(cmd, command);
+            raw.extend_from_slice(reply.as_bytes());
+            Ok(())
+        });
+        assert!(replies.next().is_none(), "capture ended early");
+        assert!(!trace.reconnect_required, "{}", trace.outcome);
+        assert_eq!(trace.module_part_number.as_deref(), Some(CAPTURED_PART));
+        assert_eq!(trace.candidate_pressures_psi, Some([34, 33, 34, 33]));
+        assert_eq!(trace.pressure_agreement, [Some(true); 4]);
+        assert_eq!(trace.additional_reads.len(), 13);
+        assert!(trace.additional_reads.iter().all(|r| r.error.is_none() && r.observation.is_some()));
+        for (i, (pressure, temperature, status, fault, changed)) in [
+            (34, 25, 0x81, 0, false),
+            (33, 16, 0xa1, 0, true),
+            (34, 17, 0xa1, 0, true),
+            (33, 39, 0x03, 0x40, false),
+        ].into_iter().enumerate() {
+            let previous = before.additional_reads[i * 2].observation.as_ref().unwrap();
+            let observation = trace.additional_reads[i * 2].observation.as_ref().unwrap();
+            assert_eq!(observation.raw_pdu != previous.raw_pdu, changed);
+            assert!(!observation.verified);
+            let ReadResult::Sensors(sensors) = &observation.result else { panic!("expected sensor record") };
+            let sensor = &sensors[0];
+            assert_eq!(sensor.slot, i as u8 + 1);
+            assert_eq!(sensor.raw_pressure, Some(pressure));
+            assert_eq!(sensor.pressure_kpa, Some(f64::from(pressure) * 6.894757293168));
+            assert_eq!(sensor.candidate_temperature_c, Some(temperature));
+            assert_eq!(sensor.raw_status, Some(status));
+            assert_eq!(sensor.sensor_id, None);
+            let diagnostic = trace.additional_reads[i * 2 + 1].observation.as_ref().unwrap();
+            assert_eq!(diagnostic.raw_pdu, vec![0x61, 0x25 + i as u8, fault, 0]);
+            assert_eq!(diagnostic.raw_pdu, before.additional_reads[i * 2 + 1].observation.as_ref().unwrap().raw_pdu);
+        }
+        let faults = trace.additional_reads[8].observation.as_ref().unwrap();
+        assert_eq!(faults.raw_pdu, vec![0x58, 1, 0x55, 4, 0xe0]);
+        assert_eq!(faults.raw_pdu, before.additional_reads[8].observation.as_ref().unwrap().raw_pdu);
+        assert!(trace.additional_reads.iter().all(|r| !r.observation.as_ref().unwrap().verified));
+    }
+
+    #[test]
     fn research_security_denial_stops_without_unlock_or_retry() {
         let trace = run_live_scan(true, |cmd, raw| {
             let reply = if cmd == "0221300000000000" {
