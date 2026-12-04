@@ -696,6 +696,54 @@ mod live_scan_tests {
     }
 
     #[test]
+    fn compass_research_capture_replays_all_thirteen_reads_with_anonymized_ids() {
+        // Vehicle-tested sequence and response lengths; identifier payloads
+        // deliberately replaced with synthetic values. Do not publish the
+        // owner's actual identifier bytes or infer their meaning.
+        let mut expected = LIVE_CAPTURE.to_vec();
+        let pressure = expected.iter_mut().find(|(command, _)| *command == PRESSURE_REQUEST).unwrap();
+        pressure.1 = "500 06 61 3B 22 22 23 21 C0\r";
+        let restore = expected.iter().position(|(command, _)| *command == "ATD").unwrap();
+        expected.splice(restore..restore, [
+            ("0221300000000000", "500 06 61 30 A1 23 45 67 C0\r"),
+            ("0221310000000000", "500 06 61 31 B2 34 56 78 C0\r"),
+            ("0221320000000000", "500 06 61 32 F3 45 67 89 C0\r"),
+            ("0221330000000000", "500 06 61 33 01 02 03 04 C0\r"),
+        ]);
+        let mut replies = expected.into_iter();
+        let trace = run_live_scan(true, |cmd, raw| {
+            let (command, reply) = replies.next().expect("unexpected extra command");
+            assert_eq!(cmd, command);
+            raw.extend_from_slice(reply.as_bytes());
+            Ok(())
+        });
+        assert!(replies.next().is_none(), "capture ended early");
+        assert!(!trace.reconnect_required, "{}", trace.outcome);
+        assert_eq!(trace.module_part_number.as_deref(), Some(CAPTURED_PART));
+        assert_eq!(trace.candidate_pressures_psi, Some([34, 34, 35, 33]));
+        assert_eq!(trace.pressure_agreement, [Some(true); 4]);
+        assert_eq!(trace.additional_reads.len(), 13);
+        assert!(trace.additional_reads.iter().all(|read| read.error.is_none() && read.observation.is_some()));
+        let expected_raw = [
+            [0xa1, 0x23, 0x45, 0x67], [0xb2, 0x34, 0x56, 0x78],
+            [0xf3, 0x45, 0x67, 0x89], [0x01, 0x02, 0x03, 0x04],
+        ];
+        for (i, bytes) in expected_raw.iter().enumerate() {
+            let observation = trace.additional_reads[9 + i].observation.as_ref().unwrap();
+            assert_eq!(observation.result, ReadResult::Raw(bytes.to_vec()));
+            assert_eq!(&observation.raw_pdu[..2], &[0x61, 0x30 + i as u8]);
+            assert_eq!(&observation.raw_pdu[2..], bytes.as_slice());
+            assert!(!observation.verified);
+        }
+        for observation in trace.observation.iter().chain(trace.additional_reads.iter().filter_map(|r| r.observation.as_ref())) {
+            if let ReadResult::Sensors(sensors) = &observation.result {
+                assert!(sensors.iter().all(|sensor| sensor.sensor_id.is_none()));
+            }
+            assert!(!observation.verified);
+        }
+    }
+
+    #[test]
     fn research_security_denial_stops_without_unlock_or_retry() {
         let trace = run_live_scan(true, |cmd, raw| {
             let reply = if cmd == "0221300000000000" {

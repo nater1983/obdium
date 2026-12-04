@@ -673,8 +673,14 @@
             <p id="tpms-probe-status" role="status" aria-live="polite">Connect normally to begin.</p>
             <div id="tpms-slots" class="tpms-slots"></div>
             <p id="tpms-module"></p>
+            <p id="tpms-read-summary"></p>
             <p id="tpms-faults">Module trouble codes: not read.</p>
             <p class="tpms-muted">Candidate readings are not verified tire measurements or mapped wheel positions. Check actual pressure with a gauge.</p>
+            <details id="tpms-identifier-results" hidden>
+              <summary>Unclassified WCM identifier records</summary>
+              <p class="tpms-muted">These four-byte records are not confirmed TPMS sensor IDs or wheel assignments. Hexadecimal values are shown in received byte order. Keep identifiers and the full transcript private.</p>
+              <ul id="tpms-identifier-list"></ul>
+            </details>
             <details>
               <summary>Live diagnostic transcript</summary>
               <textarea id="tpms-probe-output" readonly rows="12" aria-label="Recorded adapter request and response transcript"></textarea>
