@@ -680,6 +680,20 @@
               <summary>Unclassified WCM identifier records</summary>
               <p class="tpms-muted">These four-byte records are not confirmed TPMS sensor IDs or wheel assignments. Hexadecimal values are shown in received byte order. Keep identifiers and the full transcript private.</p>
               <ul id="tpms-identifier-list"></ul>
+              <details id="tpms-id-compare" hidden>
+                <summary>Compare independently read sensor IDs</summary>
+                <p class="tpms-muted">Enter IDs read directly at each wheel with an external TPMS tool. Values stay in this panel only and are cleared on rescan or disconnect. Do not enter guessed IDs.</p>
+                <label>ID format <select id="tpms-id-radix">
+                  <option value="hex">Hexadecimal</option>
+                  <option value="decimal">Decimal</option>
+                </select></label>
+                <div><label>Front left <input id="tpms-id-fl" type="text" autocomplete="off" maxlength="10" spellcheck="false" /></label></div>
+                <div><label>Front right <input id="tpms-id-fr" type="text" autocomplete="off" maxlength="10" spellcheck="false" /></label></div>
+                <div><label>Rear left <input id="tpms-id-rl" type="text" autocomplete="off" maxlength="10" spellcheck="false" /></label></div>
+                <div><label>Rear right <input id="tpms-id-rr" type="text" autocomplete="off" maxlength="10" spellcheck="false" /></label></div>
+                <button id="tpms-id-compare-run" type="button" class="btn">COMPARE IDS</button>
+                <p id="tpms-id-result" role="status" aria-live="polite"></p>
+              </details>
             </details>
             <details>
               <summary>Live diagnostic transcript</summary>
