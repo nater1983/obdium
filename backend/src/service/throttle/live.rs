@@ -1,6 +1,7 @@
 //! Read-only SAE J1979 observations from the conventional 11-bit engine responder.
 //! No manufacturer-specific routine, session transition, reset or security access.
 use serde::Serialize;
+use super::prerequisites::{assess, Prerequisite};
 
 const ENGINE_RESPONSE: u16 = 0x7e8;
 const PIDS: &[(u8, &str, &str)] = &[
@@ -35,6 +36,17 @@ pub struct Snapshot {
     pub responder: &'static str,
     pub readings: Vec<Reading>,
     pub relearn_enabled: bool,
+    pub trace: Vec<TraceEntry>,
+    pub prerequisites: Vec<Prerequisite>,
+}
+
+/// Completed prompt-delimited adapter replies, before decoding. These are
+/// adapter text, not a passive CAN bus capture.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TraceEntry {
+    pub command: String,
+    pub response: String,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -119,7 +131,14 @@ fn decode(pid: u8, data: &[u8]) -> Option<f64> {
 /// The caller supplies only a private exchange implementation; callers cannot
 /// choose arbitrary commands. Never query unadvertised PIDs or guess readings.
 pub(crate) fn scan(mut exchange: impl FnMut(&str) -> Result<String, ScanError>) -> Result<Snapshot, ScanError> {
-    let mut query = |pid: u8| parse_reply(pid, &exchange(&format!("01{pid:02X}"))?);
+    let mut trace = Vec::new();
+    let mut query = |pid: u8| {
+        let command = format!("01{pid:02X}");
+        let response = exchange(&command)?;
+        let parsed = parse_reply(pid, &response);
+        trace.push(TraceEntry { command, response });
+        parsed
+    };
     let first = query(0x00)?.ok_or(ScanError::EngineResponderMissing)?;
     let mut bitmap = [Some(u32::from_be_bytes(first.try_into().map_err(|_| ScanError::UnexpectedReply)?)), None, None];
     for index in 1..3 {
@@ -142,7 +161,11 @@ pub(crate) fn scan(mut exchange: impl FnMut(&str) -> Result<String, ScanError>) 
         } else { None };
         readings.push(Reading { pid: format!("01{pid:02X}"), name, unit, supported: advertised, value });
     }
-    Ok(Snapshot { responder: "7E8 (standard 11-bit engine emissions responder)", readings, relearn_enabled: false })
+    let prerequisites = assess(&readings);
+    Ok(Snapshot {
+        responder: "7E8 (standard 11-bit engine emissions responder)",
+        readings, relearn_enabled: false, trace, prerequisites,
+    })
 }
 
 #[cfg(test)]
@@ -191,6 +214,36 @@ mod tests {
         assert_eq!(get("0111").value, None);
         assert_eq!(get("0145").supported, Some(false));
         assert!(!result.relearn_enabled);
+    }
+
+    #[test]
+    fn compass_decoded_capture_regression() {
+        // Synthetic replies reconstructed from the user's decoded report.
+        // Not a raw capture: bitmap continuation outside these PIDs is unknown.
+        let report = scan(|cmd| Ok(match cmd {
+            "0100" => "7E8 06 41 00 08 18 80 01",
+            "0120" => "7E8 06 41 20 00 00 00 01",
+            "0140" => "7E8 06 41 40 4A D0 00 00",
+            "0105" => "7E8 03 41 05 62",
+            "010C" => "7E8 04 41 0C 00 00",
+            "010D" => "7E8 03 41 0D 00",
+            "0111" => "7E8 03 41 11 30",
+            "0142" => "7E8 04 41 42 31 66",
+            "0145" => "7E8 03 41 45 15",
+            "0147" => "7E8 03 41 47 2F",
+            "0149" => "7E8 03 41 49 2D",
+            "014A" => "7E8 03 41 4A 16",
+            "014C" => "7E8 03 41 4C 15",
+            _ => panic!("Unexpected command: {cmd}"),
+        }.to_owned())).unwrap();
+        assert_eq!(report.trace.len(), 13);
+        assert_eq!(report.readings.iter().filter(|r| r.value.is_some()).count(), 10);
+        assert_eq!(report.readings.iter().filter(|r| r.supported == Some(false)).count(), 3);
+        let voltage = report.readings.iter().find(|r| r.pid == "0142").unwrap();
+        assert_eq!(voltage.value, Some(12.646));
+        assert_eq!(report.trace[0].command, "0100");
+        assert_eq!(report.trace[0].response, "7E8 06 41 00 08 18 80 01");
+        assert!(!report.relearn_enabled);
     }
 
     #[test]

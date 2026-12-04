@@ -710,12 +710,14 @@
             <div id="throttle-readings" class="throttle-readings"></div>
             <p class="throttle-muted">One-shot readings, not a continuous stream. Absolute throttle and pedal positions need not read zero when released. Missing readings are not zero.</p>
             <details>
-              <summary>Decoded diagnostic report</summary>
-              <textarea id="throttle-report" readonly rows="12" aria-label="Decoded throttle diagnostic report"></textarea>
+              <summary>Diagnostic report and raw adapter replies</summary>
+              <textarea id="throttle-report" readonly rows="12" aria-label="Throttle diagnostic report and raw adapter replies"></textarea>
             </details>
           </section>
           <section class="throttle-panel">
             <h2>ETC Relearn</h2>
+            <p>Prerequisite observations (not authorization to relearn)</p>
+            <ul id="throttle-checks" class="throttle-muted" style="padding-left: 20px; line-height: 1.5"></ul>
             <p>PCM identity and manufacturer-specific relearn commands are not yet verified.</p>
             <p class="throttle-muted">No ECU writes, resets or relearn requests are available in this build.</p>
             <div class="button-row throttle-actions">

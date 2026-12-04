@@ -8,6 +8,7 @@ const report = byId("throttle-report");
 const status = byId("throttle-status");
 const readings = byId("throttle-readings");
 const responder = byId("throttle-responder");
+const checks = byId("throttle-checks");
 
 let connection = null;
 let vehicle = null;
@@ -31,6 +32,7 @@ function invalidate() {
   ++generation;
   confirm.checked = false;
   readings.replaceChildren();
+  checks.replaceChildren();
   responder.textContent = "";
   report.value = "";
 }
@@ -123,6 +125,7 @@ run.addEventListener("click", async () => {
   const label = vehicle.label;
   busy = true;
   readings.replaceChildren();
+  checks.replaceChildren();
   responder.textContent = "";
   report.value = "";
   status.textContent = "Scanning supported engine PIDs…";
@@ -136,6 +139,11 @@ run.addEventListener("click", async () => {
     if (!Array.isArray(snapshot.readings)) throw new Error("Invalid diagnostic snapshot");
     responder.textContent = snapshot.responder;
     readings.replaceChildren(...snapshot.readings.map(renderReading));
+    for (const check of snapshot.prerequisites ?? []) {
+      const item = document.createElement("li");
+      item.textContent = check.name + " — " + check.state + ": " + check.detail;
+      checks.append(item);
+    }
     const count = snapshot.readings.filter(r => typeof r.value === "number" && Number.isFinite(r.value)).length;
     report.value = JSON.stringify({ vehicle: label, capturedAt: new Date().toISOString(), ...snapshot }, null, 2);
     status.textContent = "Read-only scan complete: " + count + " of " + snapshot.readings.length + " measurements available.";
@@ -151,6 +159,7 @@ run.addEventListener("click", async () => {
     confirm.checked = false;
     if (!eligible()) {
       readings.replaceChildren();
+  checks.replaceChildren();
       responder.textContent = "";
       report.value = "";
     }
