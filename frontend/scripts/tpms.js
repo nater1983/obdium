@@ -164,7 +164,10 @@ run.addEventListener("click", async () => {
     const reads = trace.additionalReads ?? [];
     if (started === generation && !trace.reconnectRequired) {
       if (trace.modulePartNumber) {
-        moduleInfo.textContent = "Module part number: " + trace.modulePartNumber + " (read route vehicle-tested on 2014 Compass; measurements remain candidates).";
+        moduleInfo.textContent = "Module part number: " + trace.modulePartNumber +
+          (trace.modulePartNumber === "05026218AQ" ?
+            " · Base TPMS, 315 MHz, North America (manufacturer calibration reference)." : "") +
+          " Read route vehicle-tested on 2014 Compass; measurements remain candidates.";
         const normal = reads.filter(r => !r.operation.startsWith("Unclassified identifier "));
         const identifiers = reads.filter(r => r.operation.startsWith("Unclassified identifier "));
         readSummary.textContent = "Diagnostic records decoded: " + normal.filter(r => r.observation != null).length + "/9; " +
