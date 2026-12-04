@@ -4,6 +4,20 @@ use super::OBD;
 use crate::diagnostics::transport::{inspect_port, AdapterIdentity, TransportError};
 
 impl OBD {
+    pub(crate) fn inspect_throttle_pcm(&mut self) -> Result<crate::service::throttle::identity::Report, String> {
+        if self.replay_requests || self.record_requests || self.freeze_frame_query {
+            return Err("PCM scan unavailable during replay, recording or freeze-frame queries".into());
+        }
+        let result = match self.connection.as_mut() {
+            Some(port) => crate::diagnostics::transport::throttle::inspect_port(port.as_mut()),
+            None => return Err("No active adapter connection".into()),
+        };
+        if result.is_err() { self.disconnect(); }
+        result
+    }
+}
+
+impl OBD {
     pub(crate) fn scan_throttle_adapter(&mut self) -> Result<crate::service::throttle::live::Snapshot, String> {
         if self.replay_requests || self.record_requests || self.freeze_frame_query {
             return Err("Throttle scan unavailable during replay, recording or freeze-frame queries".into());

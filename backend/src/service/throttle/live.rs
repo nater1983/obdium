@@ -217,32 +217,31 @@ mod tests {
     }
 
     #[test]
-    fn compass_decoded_capture_regression() {
-        // Synthetic replies reconstructed from the user's decoded report.
-        // Not a raw capture: bitmap continuation outside these PIDs is unknown.
+    fn compass_live_capture_regression() {
+        // Actual adapter replies from the 2014 Compass, 2026-12-04 02:22 UTC.
         let report = scan(|cmd| Ok(match cmd {
-            "0100" => "7E8 06 41 00 08 18 80 01",
-            "0120" => "7E8 06 41 20 00 00 00 01",
-            "0140" => "7E8 06 41 40 4A D0 00 00",
-            "0105" => "7E8 03 41 05 62",
-            "010C" => "7E8 04 41 0C 00 00",
-            "010D" => "7E8 03 41 0D 00",
-            "0111" => "7E8 03 41 11 30",
-            "0142" => "7E8 04 41 42 31 66",
-            "0145" => "7E8 03 41 45 15",
-            "0147" => "7E8 03 41 47 2F",
-            "0149" => "7E8 03 41 49 2D",
-            "014A" => "7E8 03 41 4A 16",
-            "014C" => "7E8 03 41 4C 15",
+            "0100" => "7E8 06 41 00 BE 3E B8 13 \r7E9 06 41 00 98 18 00 01 \r\r",
+            "0120" => "7E8 06 41 20 80 07 E0 11 \r7E9 06 41 20 80 01 80 01 \r\r",
+            "0140" => "7E8 06 41 40 FE D0 80 00 \r7E9 06 41 40 40 80 00 00 \r\r",
+            "0105" => "7E8 03 41 05 5E \r7E9 03 41 05 5E \r\r",
+            "010C" => "7E8 04 41 0C 00 00 \r7E9 04 41 0C 00 00 \r\r",
+            "010D" => "7E8 03 41 0D 00 \r7E9 03 41 0D 00 \r\r",
+            "0111" => "7E8 03 41 11 2F \r\r",
+            "0142" => "7E8 04 41 42 31 19 \r7E9 04 41 42 30 84 \r\r",
+            "0145" => "7E8 03 41 45 15 \r\r",
+            "0147" => "7E8 03 41 47 2F \r\r",
+            "0149" => "7E8 03 41 49 2D \r7E9 03 41 49 2D \r\r",
+            "014A" => "7E8 03 41 4A 16 \r\r",
+            "014C" => "7E8 03 41 4C 15 \r\r",
             _ => panic!("Unexpected command: {cmd}"),
         }.to_owned())).unwrap();
         assert_eq!(report.trace.len(), 13);
         assert_eq!(report.readings.iter().filter(|r| r.value.is_some()).count(), 10);
         assert_eq!(report.readings.iter().filter(|r| r.supported == Some(false)).count(), 3);
         let voltage = report.readings.iter().find(|r| r.pid == "0142").unwrap();
-        assert_eq!(voltage.value, Some(12.646));
+        assert_eq!(voltage.value, Some(12.569));
         assert_eq!(report.trace[0].command, "0100");
-        assert_eq!(report.trace[0].response, "7E8 06 41 00 08 18 80 01");
+        assert_eq!(report.trace[0].response, "7E8 06 41 00 BE 3E B8 13 \r7E9 06 41 00 98 18 00 01 \r\r");
         assert!(!report.relearn_enabled);
     }
 

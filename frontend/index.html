@@ -703,11 +703,14 @@
               Vehicle safely parked, parking brake applied, ignition on, engine off.</label>
             <div class="button-row throttle-actions">
               <button id="throttle-scan" class="btn" disabled>SCAN THROTTLE BODY</button>
+              <button id="throttle-pcm" class="btn" disabled>SCAN PCM ID &amp; FAULTS</button>
               <button id="throttle-copy" class="btn" disabled>COPY REPORT</button>
             </div>
             <p id="throttle-status" role="status" aria-live="polite">Connect normally to begin.</p>
             <p id="throttle-responder" class="throttle-muted"></p>
             <div id="throttle-readings" class="throttle-readings"></div>
+            <div id="throttle-pcm-results" class="throttle-readings"></div>
+            <p class="throttle-muted">PCM identification and fault scan reads standardized emissions data only. No manufacturer-specific ETC fault clearance or relearn authorization.</p>
             <p class="throttle-muted">One-shot readings, not a continuous stream. Absolute throttle and pedal positions need not read zero when released. Missing readings are not zero.</p>
             <details>
               <summary>Diagnostic report and raw adapter replies</summary>

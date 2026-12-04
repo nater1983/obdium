@@ -6,6 +6,7 @@
 mod configuration;
 mod can_text;
 pub mod probe;
+pub mod throttle;
 
 use crate::{OBD, PAUSE_OBD_COUNT};
 use serialport::SerialPort;

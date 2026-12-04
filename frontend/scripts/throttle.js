@@ -2,6 +2,8 @@ const { invoke } = window.__TAURI__.core;
 const { listen, emit } = window.__TAURI__.event;
 const byId = id => document.getElementById(id);
 const run = byId("throttle-scan");
+const pcm = byId("throttle-pcm");
+const pcmResults = byId("throttle-pcm-results");
 const confirm = byId("throttle-confirm");
 const copy = byId("throttle-copy");
 const report = byId("throttle-report");
@@ -24,6 +26,7 @@ function eligible() {
 
 function update() {
   run.disabled = busy || !eligible() || !confirm.checked;
+  pcm.disabled = run.disabled;
   confirm.disabled = busy || !eligible();
   copy.disabled = busy || !report.value;
 }
@@ -32,6 +35,7 @@ function invalidate() {
   ++generation;
   confirm.checked = false;
   readings.replaceChildren();
+  pcmResults.replaceChildren();
   checks.replaceChildren();
   responder.textContent = "";
   report.value = "";
@@ -119,21 +123,44 @@ function renderReading(reading) {
   return tile;
 }
 
-run.addEventListener("click", async () => {
-  if (run.disabled || !eligible()) return;
+async function scan(inspectPcm) {
+  if ((inspectPcm ? pcm : run).disabled || !eligible()) return;
   const started = generation;
   const label = vehicle.label;
   busy = true;
   readings.replaceChildren();
+  pcmResults.replaceChildren();
   checks.replaceChildren();
   responder.textContent = "";
   report.value = "";
-  status.textContent = "Scanning supported engine PIDs…";
+  status.textContent = inspectPcm ? "Reading PCM identification and emissions faults…" : "Scanning supported engine PIDs…";
   update();
   try {
-    const snapshot = await invoke("throttle_scan_live", { confirmed: confirm.checked });
+    const snapshot = await invoke(inspectPcm ? "throttle_inspect_pcm" : "throttle_scan_live", { confirmed: confirm.checked });
     if (started !== generation || !eligible()) {
       status.textContent = "Scan discarded: vehicle connection or scan prerequisites changed.";
+      return;
+    }
+    if (inspectPcm) {
+      if (!Array.isArray(snapshot.queries)) throw new Error("Invalid PCM report");
+      for (const query of snapshot.queries) {
+        const tile = document.createElement("div");
+        tile.className = "throttle-reading";
+        const title = document.createElement("h3");
+        title.textContent = query.command + " · " + query.name;
+        const state = document.createElement("p");
+        state.textContent = query.state;
+        tile.append(title, state);
+        for (const source of query.responders) {
+          const value = document.createElement("p");
+          value.className = "throttle-muted";
+          value.textContent = source.responder + ": " + (source.values.length ? source.values.join(", ") : "No codes reported by this responder");
+          tile.append(value);
+        }
+        pcmResults.append(tile);
+      }
+      report.value = JSON.stringify({ vehicle: label, capturedAt: new Date().toISOString(), ...snapshot }, null, 2);
+      status.textContent = "Read-only PCM scan complete. Review individual response states.";
       return;
     }
     if (!Array.isArray(snapshot.readings)) throw new Error("Invalid diagnostic snapshot");
@@ -159,13 +186,16 @@ run.addEventListener("click", async () => {
     confirm.checked = false;
     if (!eligible()) {
       readings.replaceChildren();
+  pcmResults.replaceChildren();
   checks.replaceChildren();
       responder.textContent = "";
       report.value = "";
     }
     update();
   }
-});
+}
+run.addEventListener("click", () => scan(false));
+pcm.addEventListener("click", () => scan(true));
 
 // Register both listeners before requesting a fresh status. The normal
 // connection workflow supplies the decoded vehicle-details event.

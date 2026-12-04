@@ -17,3 +17,18 @@ pub async fn throttle_scan_live(confirmed: bool) -> Result<Snapshot, String> {
         result
     }).await.map_err(|e| e.to_string())?
 }
+
+#[tauri::command]
+pub async fn throttle_inspect_pcm(confirmed: bool) -> Result<obdium::service::throttle::identity::Report, String> {
+    if !confirmed { return Err("Confirm the vehicle is safely parked before scanning".into()); }
+    tokio::task::spawn_blocking(|| {
+        let obd = ACTIVE_OBD.lock().map_err(|e| e.to_string())?.clone()
+            .ok_or("No active connection")?;
+        let result = obdium::diagnostics::transport::throttle::inspect_pcm(obd.as_ref());
+        let active = ACTIVE_OBD.lock().map_err(|e| e.to_string())?;
+        if !active.as_ref().is_some_and(|current| Arc::ptr_eq(current, &obd)) {
+            return Err("Connection changed during PCM scan".into());
+        }
+        result
+    }).await.map_err(|e| e.to_string())?
+}
