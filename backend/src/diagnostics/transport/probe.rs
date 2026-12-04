@@ -247,7 +247,7 @@ pub(crate) fn probe_port(port: &mut dyn SerialPort, kind: ProbeKind) -> Result<P
 
 
 /// One user-initiated scan on the active connection. No arbitrary bus scan.
-pub fn scan_live(obd: &Mutex<OBD>) -> Result<ProbeTrace, String> {
+pub fn scan_live(obd: &Mutex<OBD>, research_identifiers: bool) -> Result<ProbeTrace, String> {
     use std::sync::atomic::{AtomicBool, Ordering};
     static RUNNING: AtomicBool = AtomicBool::new(false);
     if RUNNING.swap(true, Ordering::AcqRel) {
@@ -268,7 +268,7 @@ pub fn scan_live(obd: &Mutex<OBD>) -> Result<ProbeTrace, String> {
             Err(e) => return Err(format!("Adapter unavailable: {e:?}")),
         }
     };
-    guard.scan_tpms_adapter()
+    guard.scan_tpms_adapter(research_identifiers)
 }
 
 fn expect_ok<F>(trace: &mut ProbeTrace, exchange: &mut F, command: &str) -> Result<(), TransportError>
@@ -381,7 +381,7 @@ fn compare_pressure_records(trace: &mut ProbeTrace) {
     }
 }
 
-fn run_live_scan<F>(mut exchange: F) -> ProbeTrace
+fn run_live_scan<F>(research_identifiers: bool, mut exchange: F) -> ProbeTrace
 where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
     let mut trace = ProbeTrace {
         entries: Vec::new(), outcome: String::new(), protocol: None,
@@ -444,6 +444,14 @@ where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
                 additional_read(&mut trace, &mut exchange, Read::SensorDiagnostic(slot), format!("Slot {slot} diagnostics"))?;
             }
             additional_read(&mut trace, &mut exchange, Read::TroubleCodes, "Module trouble codes".into())?;
+            if research_identifiers {
+                // Related WCM reference, semantics unresolved (possibly not TPMS).
+                // No security access, retries or ID registration.
+                for slot in 1..=4 {
+                    additional_read(&mut trace, &mut exchange, Read::CandidateIdentifier(slot),
+                        format!("Unclassified identifier 0x{:02X}", 0x2f + slot))?;
+                }
+            }
         }
         Ok(())
     })();
@@ -483,10 +491,10 @@ where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
     trace
 }
 
-pub(crate) fn scan_port(port: &mut dyn SerialPort) -> Result<ProbeTrace, TransportError> {
+pub(crate) fn scan_port(port: &mut dyn SerialPort, research_identifiers: bool) -> Result<ProbeTrace, TransportError> {
     let timeout = port.timeout();
     port.set_timeout(SERIAL_TIMEOUT).map_err(super::io_error)?;
-    let mut trace = run_live_scan(|command, response| {
+    let mut trace = run_live_scan(research_identifiers, |command, response| {
         let mut bytes = command.as_bytes().to_vec();
         bytes.push(b'\r');
         exchange_capture(port, &bytes, response)
@@ -513,7 +521,7 @@ mod live_scan_tests {
     #[test]
     fn automatic_can_reads_both_and_restores() {
         let mut auto = true;
-        let trace = run_live_scan(|cmd, raw| {
+        let trace = run_live_scan(false, |cmd, raw| {
             if cmd == "ATTP6" { auto = false; }
             if cmd == "ATTPA6" { auto = true; }
             raw.extend_from_slice(if cmd == "ATDPN" && auto { b"A6\r" } else { response(cmd).as_bytes() });
@@ -527,7 +535,7 @@ mod live_scan_tests {
     }
     #[test]
     fn no_pressure_still_captures_identification() {
-        let trace = run_live_scan(|cmd, raw| {
+        let trace = run_live_scan(false, |cmd, raw| {
             raw.extend_from_slice(if cmd == PRESSURE_REQUEST { b"NO DATA\r" } else { response(cmd).as_bytes() });
             Ok(())
         });
@@ -537,7 +545,7 @@ mod live_scan_tests {
     }
     #[test]
     fn timeout_stops_without_more_traffic() {
-        let trace = run_live_scan(|cmd, raw| {
+        let trace = run_live_scan(false, |cmd, raw| {
             if cmd == PRESSURE_REQUEST { return Err(TransportError::Timeout); }
             raw.extend_from_slice(response(cmd).as_bytes()); Ok(())
         });
@@ -546,7 +554,7 @@ mod live_scan_tests {
     }
     #[test]
     fn restoration_requires_ecu_reply() {
-        let trace = run_live_scan(|cmd, raw| {
+        let trace = run_live_scan(false, |cmd, raw| {
             raw.extend_from_slice(if cmd == "0100" { b"NO DATA\r" } else { response(cmd).as_bytes() }); Ok(())
         });
         assert!(trace.reconnect_required);
@@ -588,7 +596,7 @@ mod live_scan_tests {
 
     fn replay_live_capture(mismatch: bool) -> ProbeTrace {
         let mut replies = LIVE_CAPTURE.iter();
-        let trace = run_live_scan(|cmd, raw| {
+        let trace = run_live_scan(false, |cmd, raw| {
             let &(expected, reply) = replies.next().expect("unexpected extra command");
             assert_eq!(cmd, expected);
             let reply = if mismatch && cmd == "0221200000000000" {
@@ -658,8 +666,56 @@ mod live_scan_tests {
     }
 
     #[test]
+    fn research_reads_are_opt_in_raw_and_restore_dashboard() {
+        let mut expected = LIVE_CAPTURE.to_vec();
+        let restore = expected.iter().position(|(command, _)| *command == "ATD").unwrap();
+        expected[15].1 = "500 06 61 3B 22 22 23 21 C0\r";
+        expected.splice(restore..restore, [
+            ("0221300000000000", "500 06 61 30 E0 01 49 35 C0\r"),
+            ("0221310000000000", "500 03 7F 21 31 00 00 00 00\r"),
+            ("0221320000000000", "NO DATA\r"),
+            ("0221330000000000", "500 06 61 33 E0 01 46 79 C0\r"),
+        ]);
+        let mut replies = expected.into_iter();
+        let trace = run_live_scan(true, |cmd, raw| {
+            let (command, reply) = replies.next().expect("unexpected extra command");
+            assert_eq!(cmd, command);
+            raw.extend_from_slice(reply.as_bytes());
+            Ok(())
+        });
+        assert!(replies.next().is_none());
+        assert!(!trace.reconnect_required, "{}", trace.outcome);
+        assert_eq!(trace.pressure_agreement, [Some(true); 4]);
+        assert_eq!(trace.additional_reads.len(), 13);
+        let observation = trace.additional_reads[9].observation.as_ref().unwrap();
+        assert_eq!(observation.result, ReadResult::Raw(vec![0xe0, 1, 0x49, 0x35]));
+        assert!(!observation.verified);
+        assert!(trace.additional_reads[10].observation.is_none());
+        assert!(trace.additional_reads[11].observation.is_none());
+        assert!(trace.additional_reads[12].observation.is_some());
+    }
+
+    #[test]
+    fn research_security_denial_stops_without_unlock_or_retry() {
+        let trace = run_live_scan(true, |cmd, raw| {
+            let reply = if cmd == "0221300000000000" {
+                "500 03 7F 21 33 00 00 00 00\r"
+            } else {
+                LIVE_CAPTURE.iter().find(|(command, _)| *command == cmd)
+                    .map(|(_, reply)| *reply).expect("unexpected request")
+            };
+            raw.extend_from_slice(reply.as_bytes());
+            Ok(())
+        });
+        assert_eq!(trace.additional_reads.len(), 10);
+        assert!(trace.additional_reads[9].observation.is_none());
+        assert!(!trace.entries.iter().any(|e| e.command == "0221310000000000"));
+        assert!(!trace.reconnect_required);
+    }
+
+    #[test]
     fn captured_module_enables_only_allowlisted_additional_reads() {
-        let trace = run_live_scan(|cmd, raw| {
+        let trace = run_live_scan(false, |cmd, raw| {
             raw.extend_from_slice(match cmd {
                 IDENTIFICATION_REQUEST => CAPTURED_IDENT,
                 PRESSURE_REQUEST => "500 06 61 3B 21 22 22 21 00\r",
@@ -687,7 +743,7 @@ mod live_scan_tests {
     fn unknown_or_incomplete_identification_skips_additional_reads() {
         for ident in ["500 04 5A 87 41 42 EE EE EE\r",
             "500 10 16 5A 87 03 64 82 56\r"] {
-            let trace = run_live_scan(|cmd, raw| {
+            let trace = run_live_scan(true, |cmd, raw| {
                 raw.extend_from_slice(if cmd == IDENTIFICATION_REQUEST { ident } else { response(cmd) }.as_bytes());
                 Ok(())
             });
@@ -699,7 +755,7 @@ mod live_scan_tests {
 
     #[test]
     fn pending_extra_response_stops_sequence_and_keeps_pressures() {
-        let trace = run_live_scan(|cmd, raw| {
+        let trace = run_live_scan(false, |cmd, raw| {
             raw.extend_from_slice(match cmd {
                 IDENTIFICATION_REQUEST => CAPTURED_IDENT,
                 "0221200000000000" => "500 03 7F 21 78 00 00 00 00\r",
@@ -714,7 +770,7 @@ mod live_scan_tests {
 
     #[test]
     fn unsupported_protocol_never_sends_vehicle_request() {
-        let trace = run_live_scan(|cmd, raw| {
+        let trace = run_live_scan(false, |cmd, raw| {
             assert_eq!(cmd, "ATDPN");
             raw.extend_from_slice(b"8\r"); Ok(())
         });

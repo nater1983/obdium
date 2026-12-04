@@ -18,6 +18,8 @@ pub enum Read {
     SensorCount,
     SensorId(u8),
     SensorIds,
+    /// Research only: unclassified four-byte WCM record, not a sensor ID.
+    CandidateIdentifier(u8),
     RoadPressures,
     Sensor(u8),
     SensorDiagnostic(u8),
@@ -122,6 +124,10 @@ impl ReadPlan {
                     Read::SensorDiagnostic(slot) if (1..=4).contains(&slot) => vec![0x21, 0x24 + slot],
                     Read::Sensor(_) | Read::SensorDiagnostic(_) => return Err(AccessError::InvalidSlot),
                     Read::TroubleCodes => vec![0x18, 0x00, 0xff, 0x00],
+                    Read::CandidateIdentifier(slot) if profile == Profile::Vehicle(TpmsTarget::JeepCompass2014Wcm) => {
+                        if !(1..=4).contains(&slot) { return Err(AccessError::InvalidSlot); }
+                        vec![0x21, 0x2f + slot]
+                    }
                     _ => return Err(AccessError::UnsupportedOperation),
                 };
                 (route, request)
@@ -186,6 +192,7 @@ impl ReadPlan {
                 let rx = self.route.rx;
                 match self.operation {
                     Read::Identification if !data.is_empty() => ReadResult::Identification(data.to_vec()),
+                    Read::CandidateIdentifier(_) if data.len() == 4 => ReadResult::Raw(data.to_vec()),
                     Read::RoadPressures => ReadResult::Sensors(chrysler::decode_road_pressures(target, mode, rx, pdu)?.into_iter().map(|p| SensorObservation {
                         slot: p.slot, pressure_kpa: Some(p.kpa()), raw_pressure: Some(p.raw_psi), ..Default::default()
                     }).collect()),
@@ -241,6 +248,25 @@ mod tests {
         assert_eq!(ReadPlan::new(COMPASS, Read::SensorIds), Err(AccessError::UnsupportedOperation));
         assert_eq!(ReadPlan::new(COMPASS, Read::Sensor(0)), Err(AccessError::InvalidSlot));
         assert_eq!(ReadPlan::new(TOYOTA, Read::SensorId(6)), Err(AccessError::InvalidSlot));
+    }
+    #[test]
+    fn compass_candidate_identifier_is_raw_and_strict() {
+        for slot in 1..=4 {
+            let p = ReadPlan::new(COMPASS, Read::CandidateIdentifier(slot)).unwrap();
+            let id = 0x2f + slot;
+            assert_eq!(p.request_frame(), [2, 0x21, id, 0, 0, 0, 0, 0]);
+            let frame = [6, 0x61, id, 0xe0, 0x01, 0x49, 0x35, 0xc0];
+            let o = p.decode(&[(0x500, &frame)]).unwrap();
+            assert!(!o.verified);
+            assert_eq!(o.result, ReadResult::Raw(vec![0xe0, 1, 0x49, 0x35]));
+            assert!(p.decode(&[(0x501, &frame)]).is_err());
+            assert!(p.decode(&[(0x500, &[5, 0x61, id, 1, 2, 3, 0, 0])]).is_err());
+            assert!(p.decode(&[(0x500, &[6, 0x61, id + 1, 1, 2, 3, 4, 0])]).is_err());
+        }
+        assert_eq!(ReadPlan::new(COMPASS, Read::CandidateIdentifier(0)), Err(AccessError::InvalidSlot));
+        assert_eq!(ReadPlan::new(COMPASS, Read::CandidateIdentifier(5)), Err(AccessError::InvalidSlot));
+        assert_eq!(ReadPlan::new(TOYOTA, Read::CandidateIdentifier(1)), Err(AccessError::UnsupportedOperation));
+        assert_eq!(ReadPlan::new(Profile::Vehicle(TpmsTarget::JeepGrandCherokee2005Wcm), Read::CandidateIdentifier(1)), Err(AccessError::UnsupportedOperation));
     }
     #[test]
     fn pressure_decode_keeps_unknowns_unknown() {

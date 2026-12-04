@@ -54,7 +54,7 @@ impl OBD {
 
 
 impl OBD {
-    pub(crate) fn scan_tpms_adapter(&mut self) -> Result<crate::diagnostics::transport::probe::ProbeTrace, String> {
+    pub(crate) fn scan_tpms_adapter(&mut self, research_identifiers: bool) -> Result<crate::diagnostics::transport::probe::ProbeTrace, String> {
         if self.replay_requests || self.record_requests {
             return Err("Live TPMS scan unavailable during recording or replay".into());
         }
@@ -62,7 +62,7 @@ impl OBD {
             return Err("No live TPMS route for the decoded vehicle (currently 2014 Compass candidate only)".into());
         }
         let result = match self.connection.as_mut() {
-            Some(port) => crate::diagnostics::transport::probe::scan_port(port.as_mut()),
+            Some(port) => crate::diagnostics::transport::probe::scan_port(port.as_mut(), research_identifiers),
             None => return Err("No active adapter connection".into()),
         };
         if result.as_ref().map_or(true, |trace| trace.reconnect_required) { self.disconnect(); }

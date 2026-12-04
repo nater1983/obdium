@@ -3,6 +3,7 @@ const { listen } = window.__TAURI__.event;
 const byId = id => document.getElementById(id);
 const run = byId("tpms-probe-run");
 const confirm = byId("tpms-probe-confirm");
+const research = byId("tpms-research-identifiers");
 const copy = byId("tpms-probe-copy");
 const output = byId("tpms-probe-output");
 const status = byId("tpms-probe-status");
@@ -21,11 +22,13 @@ let generation = 0;
 function update() {
   run.disabled = busy || !connection || connection === "DEMO MODE" || !supported || !confirm.checked;
   confirm.disabled = busy;
+  research.disabled = run.disabled;
   copy.disabled = busy || !output.value;
 }
 function clearVehicle() {
   supported = false;
   confirm.checked = false;
+  research.checked = false;
   clearResults();
   byId("tpms-vehicle").textContent = "Waiting for vehicle identification";
 }
@@ -57,13 +60,15 @@ copy.addEventListener("click", async () => {
 run.addEventListener("click", async () => {
   if (run.disabled) return;
   const started = generation;
+  const researchIdentifiers = research.checked && !research.disabled;
+  research.checked = false;
   busy = true;
   clearResults();
   output.value = "";
   status.textContent = "Reading TPMS and restoring ordinary OBD-II communication…";
   update();
   try {
-    const trace = await invoke("tpms_scan_live", { confirmed: confirm.checked });
+    const trace = await invoke("tpms_scan_live", { confirmed: confirm.checked, researchIdentifiers });
     const lines = ["Live TPMS candidate scan", "Protocol: " + (trace.protocol ?? "unknown"), ""];
     for (const entry of trace.entries) {
       lines.push("> " + entry.command, entry.response.replaceAll("\r", "\n") || "(empty)",
