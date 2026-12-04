@@ -1,4 +1,4 @@
-import { faultSlot, faultSnapshot, compareFaults } from "./tpms-faults.mjs";
+import { faultSlot, faultSnapshot, compareFaults, describeReferenceDtcStatus } from "./tpms-faults.mjs";
 import { decodeIdentifierRecords, summarizeIdentifiers, identifierSnapshot, compareIdentifierSnapshots } from "./tpms-identifiers.mjs";
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -201,9 +201,10 @@ run.addEventListener("click", async () => {
         faults.textContent = (codes.length ? "Candidate module trouble codes: " + codes.map(f => {
           const slot = faultSlot(trace.modulePartNumber, f.code);
           return f.code + (slot === null ? "" : " — Tire pressure sensor " + slot + " internal fault") +
-            " (raw status " + hexStatus(f.rawStatus) + ")";
+            " (raw status " + hexStatus(f.rawStatus) + "; " + describeReferenceDtcStatus(trace.modulePartNumber, f.rawStatus) + ")";
         }).join(" · ") : "Module returned zero fault records (reference decoding).") +
-          (faultComparison ? " Previous valid read: " + faultComparison : "");
+          (faultComparison ? " Previous valid read: " + faultComparison : "") +
+          (codes.length ? " Status interpretation follows the Chrysler KWP2000 reference; exact WCM applicability remains unverified." : "");
       } else if (faultRead) faults.textContent = "Module trouble codes: unavailable (" + (faultRead.error ?? "unvalidated response") + ")";
       trace.candidatePressuresPsi.forEach((psi, i) => {
         const tile = document.createElement("div");
@@ -240,8 +241,9 @@ run.addEventListener("click", async () => {
         if (reported.length) {
           const faultNote = document.createElement("p");
           faultNote.textContent = "WCM-reported sensor fault: " + reported.map(f =>
-            f.code + " (raw status " + hexStatus(f.rawStatus) + ")").join(", ") +
-            ". Active/history state and wheel location unverified.";
+            f.code + " (raw status " + hexStatus(f.rawStatus) + "; " +
+            describeReferenceDtcStatus(trace.modulePartNumber, f.rawStatus) + ")").join(", ") +
+            ". Reference interpretation; exact WCM applicability and wheel location unverified.";
           tile.append(faultNote);
         }
         slots.append(tile);

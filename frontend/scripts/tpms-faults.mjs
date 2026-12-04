@@ -20,3 +20,18 @@ export function compareFaults(previous,current) {
     absent:previous.filter(f=>!now.has(f.code)).map(f=>f.code),
     statusChanged:current.filter(f=>old.has(f.code)&&old.get(f.code)!==f.rawStatus).map(f=>f.code)};
 }
+
+// DaimlerChrysler KWP2000 v2.2 (2002), section 4.3.6, table 4.3.6-1.
+// Reference interpretation for matched calibration only; not UDS or sensor status.
+export function decodeReferenceDtcStatus(part,status) {
+  if(part!=="05026218AQ" || !Number.isInteger(status) || status<0 || status>255 || (status&0x0f)!==0) return null;
+  return {state:["not detected","stored (not present)","pending","active and stored"][(status>>5)&3],
+    testComplete:(status&0x10)===0, warningRequested:(status&0x80)!==0};
+}
+
+export function describeReferenceDtcStatus(part,status) {
+  const decoded=decodeReferenceDtcStatus(part,status);
+  return decoded===null ? "DTC state not decoded" :
+    "Chrysler reference: "+decoded.state+"; test "+(decoded.testComplete?"complete":"not complete")+
+    "; warning indicator "+(decoded.warningRequested?"requested":"not requested");
+}
