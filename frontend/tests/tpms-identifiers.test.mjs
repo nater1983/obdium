@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { decodeIdentifierRecords, summarizeIdentifiers } from "../scripts/tpms-identifiers.mjs";
+import { decodeIdentifierRecords, summarizeIdentifiers, identifierSnapshot, compareIdentifierSnapshots } from "../scripts/tpms-identifiers.mjs";
 
 function testCases(assert) {
   const read = (lid, data) => ({operation:"Unclassified identifier 0x"+lid.toString(16).toUpperCase(),observation:{rawPdu:[0x61,lid,...data],result:{kind:"raw",data},verified:false}});
@@ -24,5 +24,25 @@ function testCases(assert) {
   assert.deepEqual(summarizeIdentifiers(decodeIdentifierRecords([])),{received:0,distinct:0,repeated:false});
 }
 
+function testComparison(assert) {
+  const values=["A1234567","00000001","FFFFFFFF","01020304"];
+  const records=values.map((hex,i)=>({lid:0x30+i,hex}));
+  const baseline=identifierSnapshot(records);
+  assert.deepEqual(baseline,values);
+  assert.deepEqual(compareIdentifierSnapshots(baseline,baseline),[false,false,false,false]);
+  assert.deepEqual(compareIdentifierSnapshots(baseline,["A1234567","00000002","FFFFFFFF","01020304"]),[false,true,false,false]);
+  assert.deepEqual(compareIdentifierSnapshots(baseline,[values[1],values[0],values[2],values[3]]),[true,true,false,false]);
+  assert.equal(identifierSnapshot(records.slice(0,3)),null);
+  assert.equal(identifierSnapshot([records[1],records[0],records[2],records[3]]),null);
+  assert.equal(identifierSnapshot([...records.slice(0,3),{lid:0x33,hex:null}]),null);
+  assert.equal(compareIdentifierSnapshots(null,baseline),null);
+  assert.equal(compareIdentifierSnapshots(baseline,["A1234567","00000001","FFFFFFFF"]),null);
+  assert.equal(compareIdentifierSnapshots(baseline,["A1234567","00000001","FFFFFFFF",null]),null);
+  records[0].hex="00000000";
+  assert.equal(baseline[0],"A1234567");
+  assert.equal(compareIdentifierSnapshots(baseline,Array(4)),null);
+}
+
 testCases(assert);
+testComparison(assert);
 console.log('TPMS identifier reporting tests passed');

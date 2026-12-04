@@ -24,3 +24,16 @@ export function summarizeIdentifiers(records) {
   const distinct = new Set(values).size;
   return {received:values.length, distinct, repeated:distinct < values.length};
 }
+
+export function identifierSnapshot(records) {
+  if (!Array.isArray(records) || records.length !== 4) return null;
+  if (!records.every((r,i)=>r && r.lid===0x30+i && typeof r.hex==="string" && /^[0-9A-F]{8}$/.test(r.hex))) return null;
+  return records.map(r=>r.hex);
+}
+
+export function compareIdentifierSnapshots(previous,current) {
+  const valid = snapshot=>Array.isArray(snapshot) && snapshot.length===4 &&
+    [0,1,2,3].every(i=>typeof snapshot[i]==="string" && /^[0-9A-F]{8}$/.test(snapshot[i]));
+  if (!valid(previous)||!valid(current)) return null;
+  return current.map((hex,i)=>hex!==previous[i]);
+}

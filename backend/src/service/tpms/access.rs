@@ -251,6 +251,9 @@ mod tests {
     }
     #[test]
     fn compass_candidate_identifier_is_raw_and_strict() {
+        for slot in 1..=5 {
+            assert_eq!(ReadPlan::new(COMPASS, Read::SensorId(slot)), Err(AccessError::UnsupportedOperation));
+        }
         for slot in 1..=4 {
             let p = ReadPlan::new(COMPASS, Read::CandidateIdentifier(slot)).unwrap();
             let id = 0x2f + slot;

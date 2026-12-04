@@ -1,4 +1,4 @@
-import { decodeIdentifierRecords, summarizeIdentifiers } from "./tpms-identifiers.mjs";
+import { decodeIdentifierRecords, summarizeIdentifiers, identifierSnapshot, compareIdentifierSnapshots } from "./tpms-identifiers.mjs";
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const byId = id => document.getElementById(id);
@@ -32,6 +32,7 @@ let generation = 0;
 // In-memory baseline for the immediately preceding complete scan only.
 // Identical records do not establish sensor age or health.
 let previousSensorRecords = null;
+let previousIdentifierRecords = null;
 function sensorRecords(trace) {
   if (trace.reconnectRequired || trace.modulePartNumber !== "05026218AQ" ||
       !Array.isArray(trace.candidatePressuresPsi) || trace.candidatePressuresPsi.length !== 4 ||
@@ -50,7 +51,7 @@ function sensorRecords(trace) {
   const fault = reads.find(r => r.operation === "Module trouble codes");
   return fault?.observation && !fault.error ? records : null;
 }
-function showIdentifierResults(reads) {
+function showIdentifierResults(reads, changes) {
   identifierResults.hidden = false;
   const records = decodeIdentifierRecords(reads);
   const summary = summarizeIdentifiers(records);
@@ -58,12 +59,14 @@ function showIdentifierResults(reads) {
     const item = document.createElement("li");
     const label = "0x" + record.lid.toString(16).toUpperCase();
     item.textContent = label + ": " + (record.hex === null ? record.error :
-      "0x" + record.hex + " · " + record.decimal + " unsigned decimal (unverified)");
+      "0x" + record.hex + " · " + record.decimal + " unsigned decimal (unverified)" +
+      (changes ? (changes[record.lid - 0x30] ? " · changed" : " · unchanged") : ""));
     identifierList.append(item);
   }
   identifierSummary.textContent = summary.received + "/4 records available; " +
     summary.distinct + " distinct returned values." +
-    (summary.repeated ? " Repeated raw values detected; this does not establish duplicate installed sensor IDs." : "");
+    (summary.repeated ? " Repeated raw values detected; this does not establish duplicate installed sensor IDs." : "") +
+    (changes ? " Compared with the previous complete scan on this connection; changes do not establish registration." : "");
 }
 function update() {
   run.disabled = busy || !connection || connection === "DEMO MODE" || !supported || !confirm.checked;
@@ -73,6 +76,7 @@ function update() {
 }
 function clearVehicle() {
   previousSensorRecords = null;
+  previousIdentifierRecords = null;
   supported = false;
   confirm.checked = false;
   research.checked = false;
@@ -95,7 +99,10 @@ listen("vehicle-details", ({ payload }) => {
   const make = String(payload.make || "").trim().toLowerCase();
   const model = String(payload.model || "").trim().toLowerCase();
   supported = make === "jeep" && model === "compass" && Number(payload.year) === 2014;
-  if (!supported) previousSensorRecords = null;
+  if (!supported) {
+    previousSensorRecords = null;
+    previousIdentifierRecords = null;
+  }
   byId("tpms-vehicle").textContent = [payload.year,payload.make,payload.model].filter(Boolean).join(" ");
   if (!busy) status.textContent = supported ? "Ready for read-only TPMS scan." : "No supported live TPMS route for this vehicle.";
   update();
@@ -109,7 +116,9 @@ run.addEventListener("click", async () => {
   if (run.disabled) return;
   const started = generation;
   const baseline = previousSensorRecords;
+  const identifierBaseline = previousIdentifierRecords;
   previousSensorRecords = null;
+  previousIdentifierRecords = null;
   const researchIdentifiers = research.checked && !research.disabled;
   busy = true;
   clearResults();
@@ -122,6 +131,10 @@ run.addEventListener("click", async () => {
     const recordChanges = baseline && currentRecords ? currentRecords.map((record, i) =>
       record.length !== baseline[i].length || record.some((byte, k) => byte !== baseline[i][k])) : null;
     previousSensorRecords = currentRecords;
+    const currentIdentifiers = researchIdentifiers && currentRecords ?
+      identifierSnapshot(decodeIdentifierRecords(trace.additionalReads ?? [])) : null;
+    const identifierChanges = compareIdentifierSnapshots(identifierBaseline, currentIdentifiers);
+    previousIdentifierRecords = currentIdentifiers;
     const lines = ["Live TPMS candidate scan", "Protocol: " + (trace.protocol ?? "unknown"), ""];
     for (const entry of trace.entries) {
       lines.push("> " + entry.command, entry.response.replaceAll("\r", "\n") || "(empty)",
@@ -140,6 +153,9 @@ run.addEventListener("click", async () => {
     if (recordChanges) lines.push("Individual record comparison with previous complete scan: " +
       recordChanges.map(changed => changed ? "changed" : "unchanged").join(", ") +
       " (not a freshness or health test)");
+    if (identifierChanges) lines.push("Raw identifier comparison with previous complete scan: " +
+      identifierChanges.map((changed,i) => "0x" + (0x30+i).toString(16).toUpperCase() + " " + (changed ? "changed" : "unchanged")).join(", ") +
+      " (not proof of sensor registration)");
     lines.push(trace.outcome);
     output.value = lines.join("\n");
     status.textContent = trace.outcome;
@@ -155,7 +171,7 @@ run.addEventListener("click", async () => {
           (researchIdentifiers ? "unclassified records decoded: " + identifiers.filter(r => r.observation != null).length + "/4; " : "") +
           "normal OBD-II communication restored. Sensor identities and physical measurements remain unverified." +
           (recordChanges ? " Unchanged records do not prove stale measurements or sensor faults." : "");
-        if (researchIdentifiers) showIdentifierResults(reads);
+        if (researchIdentifiers) showIdentifierResults(reads, identifierChanges);
       }
     }
     if (started === generation && !trace.reconnectRequired && trace.candidatePressuresPsi) {
@@ -201,6 +217,8 @@ run.addEventListener("click", async () => {
       });
     }
   } catch (error) {
+    previousSensorRecords = null;
+    previousIdentifierRecords = null;
     status.textContent = "Scan failed: " + String(error);
   } finally {
     busy = false;
