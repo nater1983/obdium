@@ -1,4 +1,3 @@
-import { compareIdentifiers } from "./tpms-id-compare.mjs";
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const byId = id => document.getElementById(id);
@@ -14,45 +13,7 @@ const faults = byId("tpms-faults");
 const readSummary = byId("tpms-read-summary");
 const identifierResults = byId("tpms-identifier-results");
 const identifierList = byId("tpms-identifier-list");
-const idCompare = byId("tpms-id-compare");
-const idRadix = byId("tpms-id-radix");
-const idInputs = ["fl", "fr", "rl", "rr"].map(wheel => byId("tpms-id-" + wheel));
-const idResult = byId("tpms-id-result");
-const idButton = byId("tpms-id-compare-run");
-let candidateIds = [];
-function resetIdComparison() {
-  candidateIds = [];
-  idCompare.hidden = true;
-  idCompare.open = false;
-  idRadix.value = "hex";
-  idInputs.forEach(input => { input.value = ""; });
-  idResult.textContent = "";
-}
-idButton.addEventListener("click", () => {
-  const result = compareIdentifiers(candidateIds, idInputs.map(input => input.value), idRadix.value);
-  const messages = {
-    invalid: "Enter four valid unsigned 32-bit IDs in the selected format.",
-    "duplicate-entered": "Duplicate entered IDs. Check the RF tool readings and transcription. This alone does not establish a vehicle fault.",
-    unavailable: "Four complete raw records are required.",
-    "duplicate-records": "Duplicate raw WCM records; their meaning remains unverified.",
-    ambiguous: "Both byte orders match. Byte order remains ambiguous.",
-    "no-match": result.counts ? "No complete correspondence. Received order: " + result.counts[0] + "/4; reversed order: " + result.counts[1] + "/4." : ""
-  };
-  if (result.kind !== "match") {
-    idResult.textContent = messages[result.kind];
-    return;
-  }
-  const wheels = ["Front left", "Front right", "Rear left", "Rear right"];
-  idResult.textContent = "4/4 candidate correspondence in " + result.order + " byte order: " +
-    result.indices.map((index, i) => wheels[i] + " → 0x" + (0x30 + index).toString(16).toUpperCase()).join("; ") +
-    ". Manual comparison only; no diagnostic slot or ID semantics verified.";
-});
-for (const control of [...idInputs, idRadix]) {
-  control.addEventListener("input", () => { idResult.textContent = ""; });
-}
-
 function clearResults() {
-  resetIdComparison();
   slots.replaceChildren();
   moduleInfo.textContent = "";
   readSummary.textContent = "";
@@ -97,12 +58,10 @@ function showIdentifierResults(reads) {
     const read = reads.find(r => r.operation === label);
     const result = read?.observation?.result;
     const value = result?.kind === "raw" ? formatIdentifier(result.data) : null;
-    candidateIds.push(value);
     const item = document.createElement("li");
     item.textContent = label + ": " + (value === null ? (read?.error ?? "Not read or unavailable") : "0x" + value + " (unverified)");
     identifierList.append(item);
   }
-  idCompare.hidden = !candidateIds.every(value => value !== null);
 }
 function update() {
   run.disabled = busy || !connection || connection === "DEMO MODE" || !supported || !confirm.checked;
