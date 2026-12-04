@@ -9,7 +9,7 @@ use crate::{OBD, PAUSE_OBD_COUNT, service::tpms::{
     protocol::normal_single_frame, TpmsTarget,
 }};
 use crate::diagnostics::isotp::reassembly::{reassemble, Addressing};
-use crate::service::tpms::access::{Profile, Read, ReadPlan, Observation};
+use crate::service::tpms::access::{Profile, Read, ReadPlan, Observation, ReadResult};
 use serde::Serialize;
 use serialport::SerialPort;
 use std::sync::{Mutex, TryLockError};
@@ -34,6 +34,8 @@ pub struct ProbeTrace {
     pub observation: Option<Observation>,
     pub module_part_number: Option<String>,
     pub additional_reads: Vec<AdditionalRead>,
+    /// Agreement of raw pressure bytes, not verification of PSI or wheel position.
+    pub pressure_agreement: [Option<bool>; 4],
     pub decode_error: Option<String>,
     pub probe: &'static str,
     pub reconnect_required: bool,
@@ -169,7 +171,7 @@ fn run_probe<F>(kind: ProbeKind, mut exchange: F) -> ProbeTrace
 where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
     let mut trace = ProbeTrace {
         entries: Vec::new(), outcome: String::new(), protocol: None,
-        candidate_pressures_psi: None, identification: None, observation: None, module_part_number: None, additional_reads: Vec::new(), decode_error: None,
+        candidate_pressures_psi: None, identification: None, observation: None, module_part_number: None, additional_reads: Vec::new(), pressure_agreement: [None; 4], decode_error: None,
         probe: kind.name(), reconnect_required: true,
     };
     let result = (|| {
@@ -356,11 +358,34 @@ where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
     result
 }
 
+// Only the captured module's live scan uses this corroboration. Different
+// bytes can reflect a measurement update between requests, not a sensor fault.
+fn compare_pressure_records(trace: &mut ProbeTrace) {
+    if trace.module_part_number.as_deref() != Some(CAPTURED_PART) { return; }
+    let Some(aggregate) = trace.candidate_pressures_psi else { return; };
+    for read in &mut trace.additional_reads {
+        let Some(observation) = read.observation.as_mut() else { continue; };
+        let ReadResult::Sensors(sensors) = &mut observation.result else { continue; };
+        for sensor in sensors {
+            let Some(raw) = sensor.raw_pressure else { continue; };
+            if !(1..=4).contains(&sensor.slot) { continue; }
+            let i = usize::from(sensor.slot - 1);
+            let matches = raw == aggregate[i];
+            trace.pressure_agreement[i] = Some(matches);
+            // Preserve the aggregate as the displayed candidate. An individual
+            // conversion is only provided when the raw bytes corroborate it.
+            if matches {
+                sensor.pressure_kpa = Some(f64::from(raw) * 6.894757293168);
+            }
+        }
+    }
+}
+
 fn run_live_scan<F>(mut exchange: F) -> ProbeTrace
 where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
     let mut trace = ProbeTrace {
         entries: Vec::new(), outcome: String::new(), protocol: None,
-        candidate_pressures_psi: None, identification: None, observation: None, module_part_number: None, additional_reads: Vec::new(),
+        candidate_pressures_psi: None, identification: None, observation: None, module_part_number: None, additional_reads: Vec::new(), pressure_agreement: [None; 4],
         decode_error: None, probe: "Live TPMS scan", reconnect_required: false,
     };
     // Use the negotiated protocol, including A6. No ATI or adapter reset.
@@ -422,6 +447,7 @@ where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
         }
         Ok(())
     })();
+    compare_pressure_records(&mut trace);
     trace.outcome = if trace.candidate_pressures_psi.is_some() {
         let mut message = if trace.module_part_number.is_some() {
             "Live candidate pressure bytes received; captured module variant recognized.".to_owned()
@@ -527,6 +553,109 @@ mod live_scan_tests {
         assert!(trace.candidate_pressures_psi.is_some());
     }
     const CAPTURED_IDENT: &str = "500 10 16 5A 87 03 64 82 56\r500 21 FF 36 0E 32 05 01 30\r500 22 35 30 32 36 32 31 38\r500 23 41 51 00 00 00 00 00\r";
+
+    // Complete diagnostic and adapter command sequence from the supplied
+    // Compass capture. ISO-TP padding is deliberately retained in responses.
+    const LIVE_CAPTURE: &[(&str, &str)] = &[
+        ("ATDPN", "6\r"), ("ATDPN", "6\r"),
+        ("ATE0", "OK\r"), ("ATL0", "OK\r"), ("ATH1", "OK\r"),
+        ("ATS1", "OK\r"), ("ATD0", "OK\r"), ("ATCEA", "OK\r"),
+        ("ATR1", "OK\r"), ("ATCAF0", "OK\r"), ("ATCFC0", "OK\r"),
+        ("ATAT0", "OK\r"), ("ATST64", "OK\r"), ("ATSH600", "OK\r"),
+        ("ATCRA500", "OK\r"),
+        (PRESSURE_REQUEST, "500 06 61 3B 22 22 23 21 00\r"),
+        ("ATAL", "OK\r"), ("ATFCSH600", "OK\r"), ("ATFCSD300005", "OK\r"),
+        ("ATFCSM1", "OK\r"), ("ATCFC1", "OK\r"),
+        (IDENTIFICATION_REQUEST, CAPTURED_IDENT),
+        ("0221200000000000", "500 07 61 20 22 4B FF 81 C2\r"),
+        ("0221250000000000", "500 04 61 25 00 00 FF 81 C2\r"),
+        ("0221210000000000", "500 07 61 21 22 48 FF 81 C2\r"),
+        ("0221260000000000", "500 04 61 26 00 00 FF 81 C2\r"),
+        ("0221220000000000", "500 07 61 22 23 4C 7F C3 C3\r"),
+        ("0221270000000000", "500 04 61 27 00 00 7F C3 C3\r"),
+        ("0221230000000000", "500 07 61 23 21 59 05 03 C0\r"),
+        ("0221280000000000", "500 04 61 28 40 00 05 03 C0\r"),
+        ("041800FF00000000", "500 05 58 01 55 04 E0 03 C0\r"),
+        ("ATD", "OK\r"), ("ATTP6", "OK\r"), ("ATE0", "OK\r"),
+        ("ATL0", "OK\r"), ("ATH1", "OK\r"), ("ATS1", "OK\r"),
+        ("ATD0", "OK\r"), ("ATCEA", "OK\r"), ("ATR1", "OK\r"),
+        ("ATCAF1", "OK\r"), ("ATCFC1", "OK\r"), ("ATFCSM0", "OK\r"),
+        ("ATSH7DF", "OK\r"), ("ATCRA", "OK\r"), ("ATAT1", "OK\r"),
+        ("ATNL", "OK\r"),
+        ("0100", "7E8 06 41 00 BE 3E B8 13\r7E9 06 41 00 98 18 00 01\r"),
+        ("ATDPN", "6\r"),
+    ];
+
+    fn replay_live_capture(mismatch: bool) -> ProbeTrace {
+        let mut replies = LIVE_CAPTURE.iter();
+        let trace = run_live_scan(|cmd, raw| {
+            let &(expected, reply) = replies.next().expect("unexpected extra command");
+            assert_eq!(cmd, expected);
+            let reply = if mismatch && cmd == "0221200000000000" {
+                "500 07 61 20 23 4B FF 81 C2\r"
+            } else { reply };
+            raw.extend_from_slice(reply.as_bytes());
+            Ok(())
+        });
+        assert!(replies.next().is_none(), "capture ended early");
+        trace
+    }
+
+    #[test]
+    fn compass_vehicle_capture_decodes_all_nine_reads() {
+        let trace = replay_live_capture(false);
+        assert_eq!(trace.module_part_number.as_deref(), Some(CAPTURED_PART));
+        assert_eq!(trace.candidate_pressures_psi, Some([34, 34, 35, 33]));
+        assert_eq!(trace.pressure_agreement, [Some(true); 4]);
+        assert_eq!(trace.additional_reads.len(), 9);
+        assert!(!trace.reconnect_required, "{}", trace.outcome);
+        let expected = [
+            (34, 25, 0x81, 0, 0xff, 0xc2),
+            (34, 22, 0x81, 0, 0xff, 0xc2),
+            (35, 26, 0xc3, 0, 0x7f, 0xc3),
+            (33, 39, 0x03, 0x40, 0x05, 0xc0),
+        ];
+        for (i, &(pressure, temp, status, fault, unknown_a, unknown_b)) in expected.iter().enumerate() {
+            let observation = trace.additional_reads[2 * i].observation.as_ref().unwrap();
+            assert!(!observation.verified);
+            assert_eq!(observation.raw_pdu.len(), 7);
+            assert_eq!(observation.raw_pdu[4], unknown_a);
+            assert_eq!(observation.raw_pdu[6], unknown_b);
+            let ReadResult::Sensors(sensors) = &observation.result else { panic!("expected sensors") };
+            let sensor = &sensors[0];
+            assert_eq!(sensor.slot, i as u8 + 1);
+            assert_eq!(sensor.raw_pressure, Some(pressure));
+            assert_eq!(sensor.pressure_kpa, Some(f64::from(pressure) * 6.894757293168));
+            assert_eq!(sensor.candidate_temperature_c, Some(temp));
+            assert_eq!(sensor.raw_status, Some(status));
+            assert_eq!(sensor.sensor_id, None);
+            let diag = trace.additional_reads[2 * i + 1].observation.as_ref().unwrap();
+            assert!(!diag.verified);
+            assert_eq!(diag.raw_pdu, vec![0x61, 0x25 + i as u8, fault, 0]);
+            let ReadResult::Sensors(sensors) = &diag.result else { panic!("expected diagnostics") };
+            assert_eq!(sensors[0].raw_fault_bits, Some(fault));
+            assert_eq!(sensors[0].raw_warning_bits, Some(0));
+        }
+        let faults = trace.additional_reads[8].observation.as_ref().unwrap();
+        assert!(!faults.verified);
+        assert_eq!(faults.raw_pdu, vec![0x58, 1, 0x55, 4, 0xe0]);
+        let ReadResult::Faults(records) = &faults.result else { panic!("expected faults") };
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].code, "C1504");
+        assert_eq!(records[0].raw_status, 0xe0);
+    }
+
+    #[test]
+    fn changed_pressure_byte_is_reported_without_replacing_aggregate() {
+        let trace = replay_live_capture(true);
+        assert_eq!(trace.pressure_agreement, [Some(false), Some(true), Some(true), Some(true)]);
+        assert_eq!(trace.candidate_pressures_psi, Some([34, 34, 35, 33]));
+        let observation = trace.additional_reads[0].observation.as_ref().unwrap();
+        let ReadResult::Sensors(sensors) = &observation.result else { panic!("expected sensors") };
+        assert_eq!(sensors[0].raw_pressure, Some(35));
+        assert_eq!(sensors[0].pressure_kpa, None);
+        assert!(!trace.reconnect_required);
+    }
 
     #[test]
     fn captured_module_enables_only_allowlisted_additional_reads() {

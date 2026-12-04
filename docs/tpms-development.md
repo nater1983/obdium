@@ -124,3 +124,18 @@ The frontend now has a single Scan TPMS action, using the VIN-derived identity c
 ## First live Compass capture and guarded additional reads
 
 The supplied 2014 Compass trace establishes diagnostic CAN protocol 6, request 600 / response 500, 21 3B -> 61 3B 21 22 22 21, and a complete 22-byte 1A 87 response ending in ASCII 05026218AQ. Ordinary ECU 0100 responses confirm recovery of dashboard communication. Use this observed part-number field, length, and matching response envelope to recognize the captured variant; other metadata bytes are not assumed stable. On that variant only, the existing scan attempts four sensor records, four slot diagnostics and one read-only fault record using existing Chrysler reference plans. The trace records failures independently; unknown fields stay unknown. Malformed, pending or transport failures stop the additional sequence; existing restoration/disconnect rules apply. Pressure scale, wheel mapping, sensor status layouts and fault layout are not yet verified for Compass. No writes or sensor ID guesses. Three mock tests added using the supplied capture and synthetic additional replies. Full build and added vehicle reads require validation.
+
+## Vehicle capture: 2014 Jeep Compass, WCM 05026218AQ
+
+The supplied live scan returned positive, decodable responses for all nine guarded reads and restored protocol 6 with both 7E8 and 7E9 answering 0100. This is evidence for this vehicle/module's read route and response shapes, not universal fitment or verification of physical measurements. The regression fixture in probe.rs replays the complete command sequence including padding, both ECU replies and restoration.
+
+| Slot | Individual PDU | Diagnostic PDU | Candidate PSI | Candidate °C |
+| --- | --- | --- | ---: | ---: |
+| 1 | 61 20 22 4B FF 81 C2 | 61 25 00 00 | 34 | 25 |
+| 2 | 61 21 22 48 FF 81 C2 | 61 26 00 00 | 34 | 22 |
+| 3 | 61 22 23 4C 7F C3 C3 | 61 27 00 00 | 35 | 26 |
+| 4 | 61 23 21 59 05 03 C0 | 61 28 40 00 | 33 | 39 |
+
+Aggregate PDU 61 3B 22 22 23 21 agrees byte-for-byte with the individual pressure bytes. Expose per-slot agreement as true, false or unavailable. Only matching individual samples receive the same candidate kPa conversion in this live profile; the aggregate is not overwritten. A difference may reflect measurement updates between requests. All observations retain verified=false and complete raw PDUs; unknown bytes, status semantics, sensor IDs, physical wheel positions, pressure units and temperature conversion remain unverified.
+
+Fault PDU 58 01 55 04 E0 decodes to C1504, raw status E0. The [2014 Compass 2.4L WCM diagnostic index](https://lemon-manuals.la/Jeep/2014/Compass%20Latitude%2C%202.4L%20Eng%20VIN%20B%2C%20AWD%2C%20Automatic%20CVT%20Trans/Repair%20and%20Diagnosis%20%28Single%20Page%29/Body%20%26%20Frame/Door%20Locks/%28Wireless%20Control%20Module%20%28WCM%29%20-%20Electrical%20Diagnostics%29/Diagnostic%20Code%20Index/) lists sensor 4 internal fault. Display that description only on the captured module variant. Slot 4 also returned raw fault byte 40; do not generalize that correlation to a defined bit or infer active/stored state. Bytes beyond the declared diagnostic PDU are padding, not additional sensor fields. No new diagnostic requests, writes, sensor ID guesses or relearn access. Two replay regression tests added; new build and tests pending.

@@ -76,19 +76,22 @@ run.addEventListener("click", async () => {
     for (const read of trace.additionalReads ?? []) {
       lines.push(read.operation + ": " + (read.error ?? JSON.stringify(read.observation, null, 2)));
     }
+    if (trace.pressureAgreement?.some(v => v != null)) {
+      lines.push("Aggregate/individual pressure byte agreement: " + trace.pressureAgreement.map(v => v == null ? "unavailable" : v ? "match" : "different").join(", "));
+    }
     lines.push(trace.outcome);
     output.value = lines.join("\n");
     status.textContent = trace.outcome;
     // Retain historical transcript after a disconnect, but never attach
     // measurements to a changed vehicle connection.
     if (started === generation && !trace.reconnectRequired && trace.candidatePressuresPsi) {
-      if (trace.modulePartNumber) moduleInfo.textContent = "Module part number: " + trace.modulePartNumber;
+      if (trace.modulePartNumber) moduleInfo.textContent = "Module part number: " + trace.modulePartNumber + " (read route vehicle-tested on 2014 Compass; measurements remain candidates).";
       const reads = trace.additionalReads ?? [];
       const faultRead = reads.find(r => r.operation === "Module trouble codes");
       if (faultRead?.observation?.result?.kind === "faults") {
         const codes = faultRead.observation.result.data;
         faults.textContent = codes.length ? "Candidate module trouble codes: " + codes.map(f =>
-          f.code + " (status 0x" + f.rawStatus.toString(16).toUpperCase().padStart(2,"0") + ")").join(" · ") :
+          f.code + (trace.modulePartNumber === "05026218AQ" && f.code === "C1504" ? " — Tire pressure sensor 4 internal fault" : "") + " (status 0x" + f.rawStatus.toString(16).toUpperCase().padStart(2,"0") + ")").join(" · ") :
           "Module returned zero fault records (reference decoding).";
       } else if (faultRead) faults.textContent = "Module trouble codes: unavailable (" + faultRead.error + ")";
       trace.candidatePressuresPsi.forEach((psi, i) => {
@@ -102,6 +105,12 @@ run.addEventListener("click", async () => {
         tile.append(title, value);
         const sample = reads.find(r => r.operation === "Sensor slot " + (i + 1))?.observation?.result?.data?.[0];
         const diagnostic = reads.find(r => r.operation === "Slot " + (i + 1) + " diagnostics")?.observation?.result?.data?.[0];
+        const agreement = trace.pressureAgreement?.[i];
+        if (agreement != null) {
+          const comparison = document.createElement("p");
+          comparison.textContent = agreement ? "Individual pressure byte matches aggregate." : "Individual pressure byte differs from aggregate; values may have updated between reads.";
+          tile.append(comparison);
+        }
         const extra = document.createElement("p");
         extra.textContent = "Temperature (candidate): " + (sample?.candidateTemperatureC == null ? "Unavailable" : sample.candidateTemperatureC + " °C");
         tile.append(extra);
