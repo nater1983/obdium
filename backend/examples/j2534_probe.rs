@@ -20,6 +20,49 @@ mod linux {
 
     const RTLD_NOW: i32 = 2;
     const READ_VBATT: u32 = 3;
+    const CAN: u32 = 5;
+    const PASS_FILTER: u32 = 1;
+    const ERR_TIMEOUT: i32 = 9;
+    const ERR_BUFFER_EMPTY: i32 = 16;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct PassThruMsg {
+        protocol_id: u32,
+        rx_status: u32,
+        tx_flags: u32,
+        timestamp: u32,
+        data_size: u32,
+        extra_data_index: u32,
+        data: [u8; 4128],
+    }
+    impl PassThruMsg {
+        fn empty() -> Self {
+            Self { protocol_id: CAN, rx_status: 0, tx_flags: 0, timestamp: 0,
+                data_size: 0, extra_data_index: 0, data: [0; 4128] }
+        }
+        fn frame(&self) -> Option<(u32, &[u8])> {
+            let n = self.data_size as usize;
+            if self.protocol_id != CAN || !(4..=12).contains(&n)
+                || self.rx_status & 0x03 != 0 {
+                return None;
+            }
+            let id = u32::from_be_bytes(self.data[..4].try_into().ok()?);
+            if id > 0x1fff_ffff || (self.rx_status & 0x100 == 0 && id > 0x7ff) {
+                return None;
+            }
+            Some((id, &self.data[4..n]))
+        }
+    }
+    const _: [(); 4152] = [(); std::mem::size_of::<PassThruMsg>()];
+    const _: [(); 4] = [(); std::mem::align_of::<PassThruMsg>()];
+
+    type Connect = unsafe extern "C" fn(u32, u32, u32, u32, *mut u32) -> i32;
+    type Disconnect = unsafe extern "C" fn(u32) -> i32;
+    type ReadMsgs = unsafe extern "C" fn(u32, *mut PassThruMsg, *mut u32, u32) -> i32;
+    type StartFilter = unsafe extern "C" fn(u32, u32, *const PassThruMsg,
+        *const PassThruMsg, *const PassThruMsg, *mut u32) -> i32;
+    type StopFilter = unsafe extern "C" fn(u32, u32) -> i32;
     type Open = unsafe extern "C" fn(*const c_void, *mut u32) -> i32;
     type Close = unsafe extern "C" fn(u32) -> i32;
     type Version = unsafe extern "C" fn(u32, *mut c_char, *mut c_char, *mut c_char) -> i32;
@@ -77,6 +120,11 @@ mod linux {
         version: Version,
         ioctl: Ioctl,
         last_error: LastError,
+        connect: Connect,
+        disconnect: Disconnect,
+        read_msgs: ReadMsgs,
+        start_filter: StartFilter,
+        stop_filter: StopFilter,
         _library: Library,
     }
     impl Api {
@@ -101,6 +149,11 @@ mod linux {
                 version: unsafe { std::mem::transmute::<*mut c_void, Version>(library.symbol("PassThruReadVersion")?) },
                 ioctl: unsafe { std::mem::transmute::<*mut c_void, Ioctl>(library.symbol("PassThruIoctl")?) },
                 last_error: unsafe { std::mem::transmute::<*mut c_void, LastError>(library.symbol("PassThruGetLastError")?) },
+                connect: unsafe { std::mem::transmute::<*mut c_void, Connect>(library.symbol("PassThruConnect")?) },
+                disconnect: unsafe { std::mem::transmute::<*mut c_void, Disconnect>(library.symbol("PassThruDisconnect")?) },
+                read_msgs: unsafe { std::mem::transmute::<*mut c_void, ReadMsgs>(library.symbol("PassThruReadMsgs")?) },
+                start_filter: unsafe { std::mem::transmute::<*mut c_void, StartFilter>(library.symbol("PassThruStartMsgFilter")?) },
+                stop_filter: unsafe { std::mem::transmute::<*mut c_void, StopFilter>(library.symbol("PassThruStopMsgFilter")?) },
                 _library: library,
             })
         }
@@ -143,6 +196,17 @@ mod linux {
             println!("Battery voltage: {mv} mV");
             Ok(())
         }
+        fn receive_can(&self, baud: u32) -> Result<(), String> {
+            let mut id = 0;
+            self.api.check("PassThruConnect", unsafe {
+                (self.api.connect)(self.id, CAN, 0, baud, &mut id)
+            })?;
+            println!("CAN channel {id} opened at {baud} bit/s");
+            let mut channel = Channel { device: self, id, filter: None, closed: false };
+            let result = channel.receive();
+            let cleanup = channel.close();
+            result.and(cleanup)
+        }
         fn close(mut self) -> Result<(), String> {
             self.closed = true;
             self.api.check("PassThruClose", unsafe { (self.api.close)(self.id) })
@@ -159,13 +223,126 @@ mod linux {
         }
     }
 
+    struct Channel<'d, 'a> {
+        device: &'d Device<'a>,
+        id: u32,
+        filter: Option<u32>,
+        closed: bool,
+    }
+    impl Channel<'_, '_> {
+        fn receive(&mut self) -> Result<(), String> {
+            let api = self.device.api;
+            let mut mask = PassThruMsg::empty();
+            mask.data_size = 4;
+            let pattern = mask;
+            let mut filter = 0;
+            api.check("PassThruStartMsgFilter", unsafe {
+                (api.start_filter)(self.id, PASS_FILTER, &mask, &pattern, ptr::null(), &mut filter)
+            })?;
+            self.filter = Some(filter);
+            println!("CAN receive filter {filter} installed");
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            let mut received = 0u32;
+            let mut ignored = 0u32;
+            let mut printed = 0u32;
+            while std::time::Instant::now() < end {
+                let mut messages = [PassThruMsg::empty(); 8];
+                let mut count = messages.len() as u32;
+                let rc = unsafe { (api.read_msgs)(self.id, messages.as_mut_ptr(), &mut count, 100) };
+                if rc != 0 && rc != ERR_BUFFER_EMPTY && rc != ERR_TIMEOUT {
+                    return api.check("PassThruReadMsgs", rc);
+                }
+                if count as usize > messages.len() {
+                    return Err("driver returned an invalid message count".into());
+                }
+                if rc != 0 && count == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                }
+                for msg in &messages[..count as usize] {
+                    if let Some((id, data)) = msg.frame() {
+                        received += 1;
+                        if printed < 32 {
+                            let payload = data.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ");
+                            println!("RX id={id:03X} data={payload}");
+                            printed += 1;
+                        }
+                    } else {
+                        ignored += 1;
+                    }
+                }
+                if count == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+            println!("CAN receive summary: {received} valid frames, {ignored} ignored records");
+            if received == 0 {
+                return Err("no valid CAN frames received; bus may be idle or configuration incorrect".into());
+            }
+            Ok(())
+        }
+        fn close(mut self) -> Result<(), String> {
+            let api = self.device.api;
+            let filter_result = if let Some(filter) = self.filter.take() {
+                api.check("PassThruStopMsgFilter", unsafe { (api.stop_filter)(self.id, filter) })
+            } else { Ok(()) };
+            let disconnect_result = api.check("PassThruDisconnect", unsafe { (api.disconnect)(self.id) });
+            self.closed = true;
+            if disconnect_result.is_ok() { println!("CAN channel closed"); }
+            if let Err(ref e) = filter_result { eprintln!("{e}"); }
+            filter_result.and(disconnect_result)
+        }
+    }
+    impl Drop for Channel<'_, '_> {
+        fn drop(&mut self) {
+            if !self.closed {
+                let api = self.device.api;
+                if let Some(filter) = self.filter.take() {
+                    unsafe { (api.stop_filter)(self.id, filter); }
+                }
+                unsafe { (api.disconnect)(self.id); }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        #[test]
+        fn can_frame_layout_and_decode() {
+            let mut msg = PassThruMsg::empty();
+            msg.data_size = 7;
+            msg.data[..7].copy_from_slice(&[0, 0, 7, 0xe8, 2, 0x41, 0x0c]);
+            assert_eq!(msg.frame(), Some((0x7e8, &[2, 0x41, 0x0c][..])));
+            assert_eq!(std::mem::size_of::<PassThruMsg>(), 4152);
+            for size in [0, 3, 13, 4129, u32::MAX] {
+                msg.data_size = size;
+                assert!(msg.frame().is_none());
+            }
+            msg.data_size = 7;
+            msg.rx_status = 1;
+            assert!(msg.frame().is_none());
+            msg.rx_status = 0;
+            msg.data[..4].copy_from_slice(&0x800u32.to_be_bytes());
+            assert!(msg.frame().is_none());
+            msg.rx_status = 0x100;
+            assert!(msg.frame().is_some());
+        }
+    }
+
     pub fn run() -> Result<(), String> {
         let mut args = std::env::args_os().skip(1);
-        let path = args.next().ok_or("usage: j2534_probe /absolute/path/to/library.so [--probe]")?;
-        let probe = match args.next() {
-            None => false,
-            Some(flag) if flag == "--probe" => true,
-            _ => return Err("expected optional --probe".into()),
+        let path = args.next().ok_or("usage: j2534_probe /absolute/path/to/library.so [--probe | --can-rx BAUD]")?;
+        let (probe, can_baud) = match args.next() {
+            None => (false, None),
+            Some(flag) if flag == "--probe" => (true, None),
+            Some(flag) if flag == "--can-rx" => {
+                let baud = args.next().and_then(|v| v.to_str()?.parse::<u32>().ok())
+                    .filter(|v| matches!(v, 125000 | 250000 | 500000 | 1000000))
+                    .ok_or("expected CAN baud: 125000, 250000, 500000 or 1000000")?;
+                (true, Some(baud))
+            }
+            _ => return Err("expected optional --probe or --can-rx BAUD".into()),
         };
         if args.next().is_some() {
             return Err("unexpected extra argument".into());
@@ -175,7 +352,9 @@ mod linux {
         if probe {
             let dev = api.open()?;
             println!("Opened device {}", dev.id);
-            let result = dev.inspect();
+            let result = dev.inspect().and_then(|_| {
+                if let Some(baud) = can_baud { dev.receive_can(baud) } else { Ok(()) }
+            });
             let closed = dev.close();
             if closed.is_ok() { println!("Device closed"); }
             result.and(closed)?;
