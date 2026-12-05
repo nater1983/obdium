@@ -10,6 +10,8 @@ struct Descriptor {
     function_lib: String,
     #[serde(default)]
     can: bool,
+    #[serde(default)]
+    iso15765: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -20,6 +22,7 @@ pub struct Driver {
     pub library: PathBuf,
     pub descriptor: PathBuf,
     pub can: bool,
+    pub iso15765: bool,
 }
 
 fn read_driver(path: &Path, home: Option<&Path>) -> Option<Driver> {
@@ -40,7 +43,7 @@ fn read_driver(path: &Path, home: Option<&Path>) -> Option<Driver> {
     let library = fs::canonicalize(lib).ok()?;
     if !library.is_file() || d.name.trim().is_empty() { return None; }
     Some(Driver { name: d.name, vendor: d.vendor, library,
-        descriptor: path.to_path_buf(), can: d.can })
+        descriptor: path.to_path_buf(), can: d.can, iso15765: d.iso15765 })
 }
 
 pub fn discover() -> Vec<Driver> {

@@ -482,9 +482,10 @@
           <div class="button-row">
             <button class="btn" id="j2534-probe" disabled>TEST ADAPTER</button>
             <button class="btn" id="j2534-can" disabled>TEST CAN 500K</button>
-            <button class="btn" id="j2534-obd" disabled>TEST OBD-II 0100</button>
+            <button class="btn" id="j2534-obd" disabled>TEST OBD-II 0100 (RAW CAN)</button>
+            <button class="btn" id="j2534-iso" disabled>TEST ISO15765-4 0100</button>
           </div>
-          <p>Disconnect any active session first. CAN receive does not send diagnostic requests; the controller may acknowledge frames. TEST OBD-II 0100 sends one supported-PID request at 500 kbit/s. These tests do not activate the dashboard.</p>
+          <p>Disconnect any active session first. CAN receive does not send diagnostic requests; the controller may acknowledge frames. TEST OBD-II 0100 sends one supported-PID request at 500 kbit/s. TEST ISO15765-4 sends one native J2534 ISO15765 physical PCM request (7E0/7E8), also at 500 kbit/s. These tests do not activate the dashboard.</p>
           <pre id="j2534-result" role="status" aria-live="polite" style="white-space: pre-wrap; overflow-wrap: anywhere"></pre>
         </section>
       </div>

@@ -17,6 +17,11 @@ extern "C" {
 const RTLD_NOW: i32 = 2;
 const READ_VBATT: u32 = 3;
 const CAN: u32 = 5;
+const ISO15765: u32 = 6;
+const FLOW_CONTROL_FILTER: u32 = 3;
+const ISO15765_FRAME_PAD: u32 = 0x40;
+const GET_CONFIG: u32 = 1;
+const DATA_RATE: u32 = 1;
 const PASS_FILTER: u32 = 1;
 const ERR_TIMEOUT: i32 = 9;
 const ERR_BUFFER_EMPTY: i32 = 16;
@@ -197,14 +202,19 @@ impl Device<'_> {
         log(format!("Battery voltage: {mv} mV"));
         Ok(())
     }
-    fn receive_can(&self, baud: u32, obd_check: bool, wait_seconds: u64, log: &mut dyn FnMut(String)) -> Result<(), String> {
+    fn receive_can(&self, baud: u32, obd_check: bool, native_iso: bool, wait_seconds: u64, log: &mut dyn FnMut(String)) -> Result<(), String> {
+        let protocol = if native_iso { ISO15765 } else { CAN };
         let mut id = 0;
         self.api.check("PassThruConnect", unsafe {
-            (self.api.connect)(self.id, CAN, 0, baud, &mut id)
+            (self.api.connect)(self.id, protocol, 0, baud, &mut id)
         })?;
-        log(format!("CAN channel {id} opened at {baud} bit/s"));
+        log(format!("{} channel {id} opened at {baud} bit/s", if native_iso { "ISO15765" } else { "CAN" }));
         let mut channel = Channel { device: self, id, filter: None, closed: false };
-        let result = channel.receive(obd_check, wait_seconds, log);
+        let result = if native_iso {
+            channel.receive_iso15765(wait_seconds, log)
+        } else {
+            channel.receive(obd_check, wait_seconds, log)
+        };
         let cleanup = channel.close(log);
         result.and(cleanup)
     }
@@ -230,7 +240,96 @@ struct Channel<'d, 'a> {
     filter: Option<u32>,
     closed: bool,
 }
+#[repr(C)]
+struct Config { parameter: u32, value: u32 }
+#[repr(C)]
+struct ConfigList { count: u32, config: *mut Config }
+
+fn iso_message(id: u32, payload: &[u8], flags: u32) -> PassThruMsg {
+    // Only used with fixed, short diagnostic messages and filter selectors.
+    let mut msg = PassThruMsg::empty();
+    msg.protocol_id = ISO15765;
+    msg.tx_flags = flags;
+    msg.data_size = (4 + payload.len()) as u32;
+    msg.data[..4].copy_from_slice(&id.to_be_bytes());
+    msg.data[4..4 + payload.len()].copy_from_slice(payload);
+    msg
+}
+
+fn iso_pid_bitmap(msg: &PassThruMsg) -> Option<u32> {
+    // Accept only an ordinary complete, unaddressed 11-bit ISO15765 PDU.
+    // Reject indications, loopback, padding errors, and unknown status bits.
+    if msg.protocol_id != ISO15765 || msg.rx_status != 0 || msg.data_size != 10
+        || msg.data[..4] != 0x7e8u32.to_be_bytes() || msg.data[4..6] != [0x41, 0] {
+        return None;
+    }
+    Some(u32::from_be_bytes(msg.data[6..10].try_into().ok()?))
+}
+
 impl Channel<'_, '_> {
+    fn receive_iso15765(&mut self, wait_seconds: u64, log: &mut dyn FnMut(String)) -> Result<(), String> {
+        let api = self.device.api;
+        let mut config = Config { parameter: DATA_RATE, value: 0 };
+        let list = ConfigList { count: 1, config: &mut config };
+        let rc = unsafe { (api.ioctl)(self.id, GET_CONFIG, (&list as *const ConfigList).cast(), ptr::null_mut()) };
+        match api.check("GET_CONFIG DATA_RATE", rc) {
+            Ok(()) => {
+                log(format!("Reported DATA_RATE: {} bit/s", config.value));
+                if config.value != 500000 { return Err("ISO15765 data rate mismatch; not transmitting".into()); }
+            }
+            Err(e) => log(format!("DATA_RATE verification unavailable: {e}")),
+        }
+
+        // Physical emissions ECU only, one standard read-only Mode 01 PID 00.
+        // Request is a J2534 ISO15765 PDU, NOT a raw CAN PCI/padded frame.
+        let mask = iso_message(0x7ff, &[], 0);
+        let pattern = iso_message(0x7e8, &[], 0);
+        let flow = iso_message(0x7e0, &[], ISO15765_FRAME_PAD);
+        let mut filter = 0;
+        api.check("PassThruStartMsgFilter ISO15765", unsafe {
+            (api.start_filter)(self.id, FLOW_CONTROL_FILTER, &mask, &pattern, &flow, &mut filter)
+        })?;
+        self.filter = Some(filter);
+        log(format!("ISO15765 flow-control filter {filter}: RX 7E8, TX 7E0"));
+        log("NOTE: OpenPort Linux driver may omit flow-control data; this test uses a single-frame reply only".into());
+
+        let request = iso_message(0x7e0, &[1, 0], ISO15765_FRAME_PAD);
+        let mut count = 1;
+        api.check("PassThruWriteMsgs ISO15765", unsafe {
+            (api.write_msgs)(self.id, &request, &mut count, 250)
+        })?;
+        if count != 1 { return Err(format!("expected one transmitted message, driver reported {count}")); }
+        log("TX ISO15765 7E0 01 00 (supported PIDs; padding requested)".into());
+        log(format!("Keeping ISO15765 channel open for {wait_seconds} seconds"));
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(wait_seconds);
+        let mut records = 0u32;
+        let mut matched = 0u32;
+        while std::time::Instant::now() < end {
+            let mut messages = [PassThruMsg::empty(); 8];
+            let mut count = messages.len() as u32;
+            let rc = unsafe { (api.read_msgs)(self.id, messages.as_mut_ptr(), &mut count, 100) };
+            if rc != 0 && rc != ERR_BUFFER_EMPTY && rc != ERR_TIMEOUT {
+                return api.check("PassThruReadMsgs ISO15765", rc);
+            }
+            if count as usize > messages.len() { return Err("invalid message count".into()); }
+            for msg in &messages[..count as usize] {
+                records += 1;
+                if records <= 32 {
+                    let n = (msg.data_size as usize).min(msg.data.len()).min(32);
+                    let data = msg.data[..n].iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ");
+                    log(format!("RX protocol={} status=0x{:08X} size={} data={data}", msg.protocol_id, msg.rx_status, msg.data_size));
+                }
+                if let Some(bitmap) = iso_pid_bitmap(msg) {
+                    matched += 1;
+                    if matched == 1 { log(format!("ECU 7E8: 4100 supported PID bitmap {bitmap:08X}")); }
+                }
+            }
+            if count == 0 { std::thread::sleep(std::time::Duration::from_millis(5)); }
+        }
+        log(format!("ISO15765 summary: {records} records, {matched} matching positive responses"));
+        if matched == 0 { return Err("No complete ISO15765 41 00 response from 7E8".into()); }
+        Ok(())
+    }
     fn receive(&mut self, obd_check: bool, wait_seconds: u64, log: &mut dyn FnMut(String)) -> Result<(), String> {
         let api = self.device.api;
         let mut mask = PassThruMsg::empty();
@@ -353,6 +452,25 @@ fn supported_pid_bitmap(id: u32, data: &[u8]) -> Option<u32> {
 mod tests {
     use super::*;
     #[test]
+    fn native_iso15765_request_and_response() {
+        let tx = iso_message(0x7e0, &[1, 0], ISO15765_FRAME_PAD);
+        assert_eq!(tx.protocol_id, 6);
+        assert_eq!(tx.data_size, 6);
+        assert_eq!(tx.tx_flags, 0x40);
+        assert_eq!(&tx.data[..6], &[0, 0, 7, 0xe0, 1, 0]);
+        let mut rx = iso_message(0x7e8, &[0x41, 0, 0xbe, 0x1f, 0xa8, 0x13], 0);
+        assert_eq!(iso_pid_bitmap(&rx), Some(0xbe1fa813));
+        rx.rx_status = 1;
+        assert!(iso_pid_bitmap(&rx).is_none());
+        rx.rx_status = 0;
+        rx.data_size = 9;
+        assert!(iso_pid_bitmap(&rx).is_none());
+        rx.data_size = 10;
+        rx.data[3] = 0xe9;
+        assert!(iso_pid_bitmap(&rx).is_none());
+    }
+
+    #[test]
     fn wait_bounds() {
         assert!(validate_wait(true, Some(500000), 1).is_ok());
         assert!(validate_wait(true, Some(500000), 300).is_ok());
@@ -395,12 +513,12 @@ mod tests {
 
 
 pub fn probe(path: &Path, open: bool, can_baud: Option<u32>, log: &mut dyn FnMut(String)) -> Result<(), String> {
-    run_probe(path, open, can_baud, false, if can_baud.is_some() { DEFAULT_CAN_WAIT } else { 0 }, log)
+    run_probe(path, open, can_baud, false, false, if can_baud.is_some() { DEFAULT_CAN_WAIT } else { 0 }, log)
 }
 
 /// Fixed, read-only OBD-II supported-PID request on 11-bit CAN at 500 kbit/s.
 pub fn obd_check(path: &Path, log: &mut dyn FnMut(String)) -> Result<(), String> {
-    run_probe(path, true, Some(500000), true, DEFAULT_CAN_WAIT, log)
+    run_probe(path, true, Some(500000), true, false, DEFAULT_CAN_WAIT, log)
 }
 
 /// Keep the device (and CAN filter/channel, if requested) open for a bounded period.
@@ -408,7 +526,12 @@ pub fn probe_with_wait(path: &Path, open: bool, can_baud: Option<u32>, obd_check
     if obd_check && (!open || can_baud != Some(500000)) {
         return Err("OBD check requires an open 500 kbit/s CAN channel".into());
     }
-    run_probe(path, open, can_baud, obd_check, wait_seconds, log)
+    run_probe(path, open, can_baud, obd_check, false, wait_seconds, log)
+}
+
+/// Experimental native ISO15765 physical PCM probe; no multi-frame operations.
+pub fn iso15765_check(path: &Path, wait_seconds: u64, log: &mut dyn FnMut(String)) -> Result<(), String> {
+    run_probe(path, true, Some(500000), true, true, wait_seconds, log)
 }
 
 fn validate_wait(open: bool, can_baud: Option<u32>, wait_seconds: u64) -> Result<(), String> {
@@ -418,7 +541,7 @@ fn validate_wait(open: bool, can_baud: Option<u32>, wait_seconds: u64) -> Result
     Ok(())
 }
 
-fn run_probe(path: &Path, open: bool, can_baud: Option<u32>, obd_check: bool, wait_seconds: u64, log: &mut dyn FnMut(String)) -> Result<(), String> {
+fn run_probe(path: &Path, open: bool, can_baud: Option<u32>, obd_check: bool, native_iso: bool, wait_seconds: u64, log: &mut dyn FnMut(String)) -> Result<(), String> {
     validate_wait(open, can_baud, wait_seconds)?;
     if let Some(baud) = can_baud {
         if !open || !matches!(baud, 125000 | 250000 | 500000 | 1000000) {
@@ -432,7 +555,7 @@ fn run_probe(path: &Path, open: bool, can_baud: Option<u32>, obd_check: bool, wa
         log(format!("Opened device {}", dev.id));
         let result = dev.inspect(log).and_then(|_| {
             if let Some(baud) = can_baud {
-                dev.receive_can(baud, obd_check, wait_seconds, log)
+                dev.receive_can(baud, obd_check, native_iso, wait_seconds, log)
             } else {
                 if wait_seconds > 0 {
                     log(format!("Keeping device open for {wait_seconds} seconds"));

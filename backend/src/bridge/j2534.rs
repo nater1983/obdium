@@ -17,7 +17,7 @@ pub struct ProbeReport {
 }
 
 #[tauri::command]
-pub async fn j2534_probe(library: String, can_baud: Option<u32>, obd_check: Option<bool>, wait_seconds: Option<u64>) -> Result<ProbeReport, String> {
+pub async fn j2534_probe(library: String, can_baud: Option<u32>, obd_check: Option<bool>, wait_seconds: Option<u64>, native_iso: Option<bool>) -> Result<ProbeReport, String> {
     #[cfg(target_os = "linux")]
     {
         tauri::async_runtime::spawn_blocking(move || {
@@ -30,19 +30,25 @@ pub async fn j2534_probe(library: String, can_baud: Option<u32>, obd_check: Opti
                 .find(|d| d.library == std::path::Path::new(&library))
                 .ok_or("Selected driver is no longer installed")?;
             let obd_check = obd_check.unwrap_or(false);
-            if (can_baud.is_some() || obd_check) && !driver.can {
+            let native_iso = native_iso.unwrap_or(false);
+            if native_iso && !driver.iso15765 { return Err("Driver does not advertise ISO15765".into()); }
+            if !native_iso && (can_baud.is_some() || obd_check) && !driver.can {
                 return Err("The selected descriptor does not advertise CAN support".into());
             }
             let mut lines = Vec::new();
-            let can_baud = if obd_check { Some(500000) } else { can_baud };
+            let can_baud = if obd_check || native_iso { Some(500000) } else { can_baud };
             let wait = wait_seconds.unwrap_or(if can_baud.is_some() { obdium::j2534::probe::DEFAULT_CAN_WAIT } else { 0 });
-            let result = obdium::j2534::probe::probe_with_wait(&driver.library, true, can_baud, obd_check, wait, &mut |line| lines.push(line));
+            let result = if native_iso {
+                obdium::j2534::probe::iso15765_check(&driver.library, wait, &mut |line| lines.push(line))
+            } else {
+                obdium::j2534::probe::probe_with_wait(&driver.library, true, can_baud, obd_check, wait, &mut |line| lines.push(line))
+            };
             Ok(ProbeReport { ok: result.is_ok(), lines, error: result.err() })
         }).await.map_err(|e| e.to_string())?
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (library, can_baud, obd_check, wait_seconds);
+        let _ = (library, can_baud, obd_check, wait_seconds, native_iso);
         Err("Native J2534 probing is currently Linux-only".into())
     }
 }
