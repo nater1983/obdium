@@ -6,6 +6,7 @@ const probe = document.getElementById("j2534-probe");
 const can = document.getElementById("j2534-can");
 const obd = document.getElementById("j2534-obd");
 const output = document.getElementById("j2534-result");
+const wait = document.getElementById("j2534-wait");
 const path = document.getElementById("j2534-driver-path");
 let drivers = [];
 let busy = false;
@@ -18,6 +19,7 @@ function update() {
   obd.disabled = busy || !driver?.can;
   refresh.disabled = busy;
   select.disabled = busy;
+  wait.disabled = busy;
 }
 
 async function discover() {
@@ -50,9 +52,10 @@ async function run(canBaud, obdCheck = false) {
   if (busy || !driver) return;
   busy = true;
   update();
-  output.textContent = "Testing " + driver.name + "…";
+  const waitSeconds = Number(wait.value);
+  output.textContent = "Testing " + driver.name + " (keeping port open for " + waitSeconds + " seconds)…";
   try {
-    const report = await invoke("j2534_probe", { library: driver.library, canBaud, obdCheck });
+    const report = await invoke("j2534_probe", { library: driver.library, canBaud, obdCheck, waitSeconds });
     output.textContent = [...report.lines, report.ok ? "PASS" : "FAIL: " + report.error].join("\n");
   } catch (err) {
     output.textContent = "FAIL: " + String(err);

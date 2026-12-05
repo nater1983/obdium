@@ -468,6 +468,17 @@
             <button class="btn" id="j2534-refresh">REFRESH DRIVERS</button>
           </div>
           <p id="j2534-driver-path"></p>
+          <div class="form-row">
+            <label for="j2534-wait">KEEP PORT OPEN</label>
+            <select id="j2534-wait">
+              <option value="3">3 seconds</option>
+              <option value="10">10 seconds</option>
+              <option value="30" selected>30 seconds</option>
+              <option value="60">60 seconds</option>
+              <option value="120">120 seconds</option>
+              <option value="300">5 minutes</option>
+            </select>
+          </div>
           <div class="button-row">
             <button class="btn" id="j2534-probe" disabled>TEST ADAPTER</button>
             <button class="btn" id="j2534-can" disabled>TEST CAN 500K</button>

@@ -7,7 +7,7 @@ mod probe;
 mod linux {
     pub fn run() -> Result<(), String> {
         let mut args = std::env::args_os().skip(1);
-        let path = args.next().ok_or("usage: j2534_probe /absolute/path/to/library.so [--probe | --can-rx BAUD | --obd-check]")?;
+        let path = args.next().ok_or("usage: j2534_probe /absolute/path/to/library.so [--probe | --can-rx BAUD | --obd-check] [--wait SECONDS]")?;
         let (probe, can_baud, obd_check) = match args.next() {
             None => (false, None, false),
             Some(flag) if flag == "--probe" => (true, None, false),
@@ -20,14 +20,18 @@ mod linux {
             }
             _ => return Err("expected optional --probe, --can-rx BAUD or --obd-check".into()),
         };
+        let can_baud = if obd_check { Some(500000) } else { can_baud };
+        let wait = match args.next() {
+            None => if can_baud.is_some() { super::probe::DEFAULT_CAN_WAIT } else { 0 },
+            Some(flag) if flag == "--wait" => args.next()
+                .and_then(|v| v.to_str()?.parse::<u64>().ok())
+                .ok_or("expected --wait SECONDS (0–300)")?,
+            _ => return Err("expected optional --wait SECONDS".into()),
+        };
         if args.next().is_some() {
             return Err("unexpected extra argument".into());
         }
-        if obd_check {
-            super::probe::obd_check(std::path::Path::new(&path), &mut |line| println!("{line}"))
-        } else {
-            super::probe::probe(std::path::Path::new(&path), probe, can_baud, &mut |line| println!("{line}"))
-        }
+        super::probe::probe_with_wait(std::path::Path::new(&path), probe, can_baud, obd_check, wait, &mut |line| println!("{line}"))
     }
 }
 

@@ -20,6 +20,8 @@ const CAN: u32 = 5;
 const PASS_FILTER: u32 = 1;
 const ERR_TIMEOUT: i32 = 9;
 const ERR_BUFFER_EMPTY: i32 = 16;
+pub const DEFAULT_CAN_WAIT: u64 = 30;
+pub const MAX_WAIT: u64 = 300;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -195,14 +197,14 @@ impl Device<'_> {
         log(format!("Battery voltage: {mv} mV"));
         Ok(())
     }
-    fn receive_can(&self, baud: u32, obd_check: bool, log: &mut dyn FnMut(String)) -> Result<(), String> {
+    fn receive_can(&self, baud: u32, obd_check: bool, wait_seconds: u64, log: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut id = 0;
         self.api.check("PassThruConnect", unsafe {
             (self.api.connect)(self.id, CAN, 0, baud, &mut id)
         })?;
         log(format!("CAN channel {id} opened at {baud} bit/s"));
         let mut channel = Channel { device: self, id, filter: None, closed: false };
-        let result = channel.receive(obd_check, log);
+        let result = channel.receive(obd_check, wait_seconds, log);
         let cleanup = channel.close(log);
         result.and(cleanup)
     }
@@ -229,7 +231,7 @@ struct Channel<'d, 'a> {
     closed: bool,
 }
 impl Channel<'_, '_> {
-    fn receive(&mut self, obd_check: bool, log: &mut dyn FnMut(String)) -> Result<(), String> {
+    fn receive(&mut self, obd_check: bool, wait_seconds: u64, log: &mut dyn FnMut(String)) -> Result<(), String> {
         let api = self.device.api;
         let mut mask = PassThruMsg::empty();
         mask.data_size = 4;
@@ -257,11 +259,13 @@ impl Channel<'_, '_> {
             if count != 1 { return Err(format!("expected one transmitted message, driver reported {count}")); }
             log("TX 7DF 02 01 00 00 00 00 00 00 (supported PIDs)".into());
         }
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        log(format!("Keeping CAN channel open for {wait_seconds} seconds; polling for messages"));
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(wait_seconds);
         let mut received = 0u32;
         let mut ignored = 0u32;
         let mut printed = 0u32;
         let mut matched = 0u32;
+        let mut reported_ecus = [false; 8];
         while std::time::Instant::now() < end {
             let mut messages = [PassThruMsg::empty(); 8];
             let mut count = messages.len() as u32;
@@ -282,7 +286,11 @@ impl Channel<'_, '_> {
                     if obd_check && msg.rx_status & 0x100 == 0 {
                         if let Some(bitmap) = supported_pid_bitmap(id, data) {
                             matched += 1;
-                            log(format!("ECU {id:03X}: 4100 supported PID bitmap {bitmap:08X}"));
+                            let index = (id - 0x7e8) as usize;
+                            if !reported_ecus[index] {
+                                log(format!("ECU {id:03X}: 4100 supported PID bitmap {bitmap:08X}"));
+                                reported_ecus[index] = true;
+                            }
                         }
                     }
                     if printed < 32 {
@@ -345,6 +353,16 @@ fn supported_pid_bitmap(id: u32, data: &[u8]) -> Option<u32> {
 mod tests {
     use super::*;
     #[test]
+    fn wait_bounds() {
+        assert!(validate_wait(true, Some(500000), 1).is_ok());
+        assert!(validate_wait(true, Some(500000), 300).is_ok());
+        assert!(validate_wait(true, Some(500000), 0).is_err());
+        assert!(validate_wait(true, None, 0).is_ok());
+        assert!(validate_wait(true, None, 301).is_err());
+        assert!(validate_wait(false, None, 1).is_err());
+    }
+
+    #[test]
     fn supported_pid_response_requires_correct_id_service_and_length() {
         let response = [6, 0x41, 0, 0xbe, 0x1f, 0xa8, 0x13, 0];
         assert_eq!(supported_pid_bitmap(0x7e8, &response), Some(0xbe1fa813));
@@ -377,15 +395,31 @@ mod tests {
 
 
 pub fn probe(path: &Path, open: bool, can_baud: Option<u32>, log: &mut dyn FnMut(String)) -> Result<(), String> {
-    run_probe(path, open, can_baud, false, log)
+    run_probe(path, open, can_baud, false, if can_baud.is_some() { DEFAULT_CAN_WAIT } else { 0 }, log)
 }
 
 /// Fixed, read-only OBD-II supported-PID request on 11-bit CAN at 500 kbit/s.
 pub fn obd_check(path: &Path, log: &mut dyn FnMut(String)) -> Result<(), String> {
-    run_probe(path, true, Some(500000), true, log)
+    run_probe(path, true, Some(500000), true, DEFAULT_CAN_WAIT, log)
 }
 
-fn run_probe(path: &Path, open: bool, can_baud: Option<u32>, obd_check: bool, log: &mut dyn FnMut(String)) -> Result<(), String> {
+/// Keep the device (and CAN filter/channel, if requested) open for a bounded period.
+pub fn probe_with_wait(path: &Path, open: bool, can_baud: Option<u32>, obd_check: bool, wait_seconds: u64, log: &mut dyn FnMut(String)) -> Result<(), String> {
+    if obd_check && (!open || can_baud != Some(500000)) {
+        return Err("OBD check requires an open 500 kbit/s CAN channel".into());
+    }
+    run_probe(path, open, can_baud, obd_check, wait_seconds, log)
+}
+
+fn validate_wait(open: bool, can_baud: Option<u32>, wait_seconds: u64) -> Result<(), String> {
+    if wait_seconds > MAX_WAIT || (can_baud.is_some() && wait_seconds == 0) || (!open && wait_seconds != 0) {
+        return Err("wait must be 1–300 seconds for CAN, 0–300 seconds for device-only, or zero for symbol-only".into());
+    }
+    Ok(())
+}
+
+fn run_probe(path: &Path, open: bool, can_baud: Option<u32>, obd_check: bool, wait_seconds: u64, log: &mut dyn FnMut(String)) -> Result<(), String> {
+    validate_wait(open, can_baud, wait_seconds)?;
     if let Some(baud) = can_baud {
         if !open || !matches!(baud, 125000 | 250000 | 500000 | 1000000) {
             return Err("invalid CAN probe configuration".into());
@@ -397,7 +431,15 @@ fn run_probe(path: &Path, open: bool, can_baud: Option<u32>, obd_check: bool, lo
         let dev = api.open()?;
         log(format!("Opened device {}", dev.id));
         let result = dev.inspect(log).and_then(|_| {
-            if let Some(baud) = can_baud { dev.receive_can(baud, obd_check, log) } else { Ok(()) }
+            if let Some(baud) = can_baud {
+                dev.receive_can(baud, obd_check, wait_seconds, log)
+            } else {
+                if wait_seconds > 0 {
+                    log(format!("Keeping device open for {wait_seconds} seconds"));
+                    std::thread::sleep(std::time::Duration::from_secs(wait_seconds));
+                }
+                Ok(())
+            }
         });
         let closed = dev.close();
         match &closed {
