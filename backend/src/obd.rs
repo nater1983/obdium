@@ -323,6 +323,9 @@ impl OBD {
             return Ok(());
         }
 
+        #[cfg(target_os = "linux")]
+        if crate::j2534::is_openport_serial(port) { return Err(Error::ConnectionFailed); }
+
         self.connection = serialport::new(port, baud_rate)
             .timeout(Duration::from_secs(1))
             .open()
@@ -479,6 +482,8 @@ impl OBD {
             }
         }
 
+        #[cfg(target_os = "linux")]
+        names.retain(|name| !crate::j2534::is_openport_serial(name));
         tidy_port_names(names)
     }
 
@@ -489,6 +494,8 @@ impl OBD {
     /// (`ATZ`): a reset takes about a second, during which the adapter ignores
     /// input, so anything sent right after it is lost.
     pub fn probe_serial_port(port_name: &str) -> Option<u32> {
+        #[cfg(target_os = "linux")]
+        if crate::j2534::is_openport_serial(port_name) { return None; }
         for (attempt, baud_rate) in PROBE_BAUD_RATES.iter().enumerate() {
             let mut connection = match serialport::new(port_name, *baud_rate)
                 .timeout(Duration::from_millis(100))

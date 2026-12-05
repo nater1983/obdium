@@ -3,6 +3,9 @@ pub mod events;
 pub mod mcp;
 pub mod mcp_clients;
 pub mod tpms;
+pub mod j2534;
+
+pub(crate) static ADAPTER_GATE: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
 use obdium::OBD;
 use once_cell::sync::Lazy;

@@ -144,6 +144,7 @@ pub fn listen_send_ports(window: &Arc<WebviewWindow>) {
         // thread and show the port names straight away.
         let window = Arc::clone(&window_arc);
         std::thread::spawn(move || {
+            let _gate = super::ADAPTER_GATE.lock().unwrap_or_else(|p| p.into_inner());
             println!("sending serial ports!");
 
             let unchecked: Vec<SerialPortCandidate> = OBD::list_serial_ports()
@@ -303,6 +304,7 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
     let window_clone = Arc::clone(&window_arc);
 
     window_clone.listen("connect-elm", move |event| {
+        let _gate = match super::ADAPTER_GATE.try_lock() { Ok(gate) => gate, Err(_) => { eprintln!("Adapter busy; retry connection"); return; } };
         if ACTIVE_OBD.lock().unwrap().is_some() {
             return;
         }

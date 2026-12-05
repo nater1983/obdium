@@ -1,6 +1,8 @@
 mod cmd;
 pub mod ai_providers;
 pub mod diagnostics;
+#[cfg(target_os = "linux")]
+pub mod j2534;
 pub mod dicts;
 pub mod explain;
 pub mod mcp;

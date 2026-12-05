@@ -16,6 +16,7 @@
     <script type="module" src="scripts/readiness.js"></script>
     <script type="module" src="scripts/dtcs.js"></script>
     <script type="module" src="scripts/tpms.js"></script>
+    <script type="module" src="scripts/j2534.js"></script>
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="layout.css" />
     <link rel="stylesheet" href="scrollbar.css" />
@@ -458,6 +459,22 @@
           CHOOSE A SERIAL PORT AND CLICK 'CONNECT'. IF YOUR ADAPTER'S PORT SAYS
           'NO REPLY', YOU CAN STILL PICK IT AND SET THE BAUD RATE YOURSELF.
         </div>
+        <section id="j2534-settings" style="margin-top: 24px" hidden>
+          <div class="screen-label">J2534 PASSTHRU (EXPERIMENTAL)</div>
+          <p>Test a trusted native Linux driver without establishing an ELM327 session.</p>
+          <div class="form-row">
+            <label for="j2534-driver">Installed J2534 driver</label>
+            <select id="j2534-driver"></select>
+            <button class="btn" id="j2534-refresh">REFRESH DRIVERS</button>
+          </div>
+          <p id="j2534-driver-path"></p>
+          <div class="button-row">
+            <button class="btn" id="j2534-probe" disabled>TEST ADAPTER</button>
+            <button class="btn" id="j2534-can" disabled>TEST CAN 500K</button>
+          </div>
+          <p>Disconnect any active session first. CAN receive does not send diagnostic requests; the controller may acknowledge frames. This test does not activate the dashboard.</p>
+          <pre id="j2534-result" role="status" aria-live="polite" style="white-space: pre-wrap; overflow-wrap: anywhere"></pre>
+        </section>
       </div>
 
       <div id="dashboard" class="screen" style="display: flex">
