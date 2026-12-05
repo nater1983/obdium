@@ -55,6 +55,7 @@ const _: [(); 4] = [(); std::mem::align_of::<PassThruMsg>()];
 
 type Connect = unsafe extern "C" fn(u32, u32, u32, u32, *mut u32) -> i32;
 type Disconnect = unsafe extern "C" fn(u32) -> i32;
+type WriteMsgs = unsafe extern "C" fn(u32, *const PassThruMsg, *mut u32, u32) -> i32;
 type ReadMsgs = unsafe extern "C" fn(u32, *mut PassThruMsg, *mut u32, u32) -> i32;
 type StartFilter = unsafe extern "C" fn(u32, u32, *const PassThruMsg,
     *const PassThruMsg, *const PassThruMsg, *mut u32) -> i32;
@@ -119,6 +120,7 @@ struct Api {
     connect: Connect,
     disconnect: Disconnect,
     read_msgs: ReadMsgs,
+    write_msgs: WriteMsgs,
     start_filter: StartFilter,
     stop_filter: StopFilter,
     _library: Library,
@@ -148,6 +150,7 @@ impl Api {
             connect: unsafe { std::mem::transmute::<*mut c_void, Connect>(library.symbol("PassThruConnect")?) },
             disconnect: unsafe { std::mem::transmute::<*mut c_void, Disconnect>(library.symbol("PassThruDisconnect")?) },
             read_msgs: unsafe { std::mem::transmute::<*mut c_void, ReadMsgs>(library.symbol("PassThruReadMsgs")?) },
+            write_msgs: unsafe { std::mem::transmute::<*mut c_void, WriteMsgs>(library.symbol("PassThruWriteMsgs")?) },
             start_filter: unsafe { std::mem::transmute::<*mut c_void, StartFilter>(library.symbol("PassThruStartMsgFilter")?) },
             stop_filter: unsafe { std::mem::transmute::<*mut c_void, StopFilter>(library.symbol("PassThruStopMsgFilter")?) },
             _library: library,
@@ -192,14 +195,14 @@ impl Device<'_> {
         log(format!("Battery voltage: {mv} mV"));
         Ok(())
     }
-    fn receive_can(&self, baud: u32, log: &mut dyn FnMut(String)) -> Result<(), String> {
+    fn receive_can(&self, baud: u32, obd_check: bool, log: &mut dyn FnMut(String)) -> Result<(), String> {
         let mut id = 0;
         self.api.check("PassThruConnect", unsafe {
             (self.api.connect)(self.id, CAN, 0, baud, &mut id)
         })?;
         log(format!("CAN channel {id} opened at {baud} bit/s"));
         let mut channel = Channel { device: self, id, filter: None, closed: false };
-        let result = channel.receive(log);
+        let result = channel.receive(obd_check, log);
         let cleanup = channel.close(log);
         result.and(cleanup)
     }
@@ -226,21 +229,39 @@ struct Channel<'d, 'a> {
     closed: bool,
 }
 impl Channel<'_, '_> {
-    fn receive(&mut self, log: &mut dyn FnMut(String)) -> Result<(), String> {
+    fn receive(&mut self, obd_check: bool, log: &mut dyn FnMut(String)) -> Result<(), String> {
         let api = self.device.api;
         let mut mask = PassThruMsg::empty();
         mask.data_size = 4;
-        let pattern = mask;
+        let mut pattern = mask;
+        if obd_check {
+            mask.data[..4].copy_from_slice(&0x7f8u32.to_be_bytes());
+            pattern.data[..4].copy_from_slice(&0x7e8u32.to_be_bytes());
+        }
         let mut filter = 0;
         api.check("PassThruStartMsgFilter", unsafe {
             (api.start_filter)(self.id, PASS_FILTER, &mask, &pattern, ptr::null(), &mut filter)
         })?;
         self.filter = Some(filter);
         log(format!("CAN receive filter {filter} installed"));
+        if obd_check {
+            // Standard SAE J1979 Mode 01 PID 00, single-frame functional request.
+            // No arbitrary commands, actuator requests or programming operations.
+            let mut request = PassThruMsg::empty();
+            request.data_size = 12;
+            request.data[..12].copy_from_slice(&[0, 0, 7, 0xdf, 2, 1, 0, 0, 0, 0, 0, 0]);
+            let mut count = 1;
+            api.check("PassThruWriteMsgs", unsafe {
+                (api.write_msgs)(self.id, &request, &mut count, 250)
+            })?;
+            if count != 1 { return Err(format!("expected one transmitted message, driver reported {count}")); }
+            log("TX 7DF 02 01 00 00 00 00 00 00 (supported PIDs)".into());
+        }
         let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
         let mut received = 0u32;
         let mut ignored = 0u32;
         let mut printed = 0u32;
+        let mut matched = 0u32;
         while std::time::Instant::now() < end {
             let mut messages = [PassThruMsg::empty(); 8];
             let mut count = messages.len() as u32;
@@ -258,6 +279,12 @@ impl Channel<'_, '_> {
             for msg in &messages[..count as usize] {
                 if let Some((id, data)) = msg.frame() {
                     received += 1;
+                    if obd_check && msg.rx_status & 0x100 == 0 {
+                        if let Some(bitmap) = supported_pid_bitmap(id, data) {
+                            matched += 1;
+                            log(format!("ECU {id:03X}: 4100 supported PID bitmap {bitmap:08X}"));
+                        }
+                    }
                     if printed < 32 {
                         let payload = data.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ");
                         log(format!("RX id={id:03X} data={payload}"));
@@ -272,6 +299,12 @@ impl Channel<'_, '_> {
             }
         }
         log(format!("CAN receive summary: {received} valid frames, {ignored} ignored records"));
+        if obd_check {
+            log(format!("OBD-II response summary: {matched} matching positive responses"));
+            if matched == 0 {
+                return Err("No matching 41 00 response; check ignition, CAN configuration and driver RX trace".into());
+            }
+        }
         if received == 0 {
             return Err("no valid CAN frames received; bus may be idle or configuration incorrect".into());
         }
@@ -301,9 +334,25 @@ impl Drop for Channel<'_, '_> {
     }
 }
 
+fn supported_pid_bitmap(id: u32, data: &[u8]) -> Option<u32> {
+    if !(0x7e8..=0x7ef).contains(&id) || data.len() < 7 || data[..3] != [6, 0x41, 0] {
+        return None;
+    }
+    Some(u32::from_be_bytes(data[3..7].try_into().ok()?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn supported_pid_response_requires_correct_id_service_and_length() {
+        let response = [6, 0x41, 0, 0xbe, 0x1f, 0xa8, 0x13, 0];
+        assert_eq!(supported_pid_bitmap(0x7e8, &response), Some(0xbe1fa813));
+        assert_eq!(supported_pid_bitmap(0x500, &response), None);
+        assert_eq!(supported_pid_bitmap(0x7e8, &response[..6]), None);
+        assert_eq!(supported_pid_bitmap(0x7e8, &[3, 0x7f, 1, 0x12]), None);
+    }
+
     #[test]
     fn can_frame_layout_and_decode() {
         let mut msg = PassThruMsg::empty();
@@ -328,6 +377,15 @@ mod tests {
 
 
 pub fn probe(path: &Path, open: bool, can_baud: Option<u32>, log: &mut dyn FnMut(String)) -> Result<(), String> {
+    run_probe(path, open, can_baud, false, log)
+}
+
+/// Fixed, read-only OBD-II supported-PID request on 11-bit CAN at 500 kbit/s.
+pub fn obd_check(path: &Path, log: &mut dyn FnMut(String)) -> Result<(), String> {
+    run_probe(path, true, Some(500000), true, log)
+}
+
+fn run_probe(path: &Path, open: bool, can_baud: Option<u32>, obd_check: bool, log: &mut dyn FnMut(String)) -> Result<(), String> {
     if let Some(baud) = can_baud {
         if !open || !matches!(baud, 125000 | 250000 | 500000 | 1000000) {
             return Err("invalid CAN probe configuration".into());
@@ -339,7 +397,7 @@ pub fn probe(path: &Path, open: bool, can_baud: Option<u32>, log: &mut dyn FnMut
         let dev = api.open()?;
         log(format!("Opened device {}", dev.id));
         let result = dev.inspect(log).and_then(|_| {
-            if let Some(baud) = can_baud { dev.receive_can(baud, log) } else { Ok(()) }
+            if let Some(baud) = can_baud { dev.receive_can(baud, obd_check, log) } else { Ok(()) }
         });
         let closed = dev.close();
         match &closed {

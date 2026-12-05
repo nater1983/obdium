@@ -7,22 +7,27 @@ mod probe;
 mod linux {
     pub fn run() -> Result<(), String> {
         let mut args = std::env::args_os().skip(1);
-        let path = args.next().ok_or("usage: j2534_probe /absolute/path/to/library.so [--probe | --can-rx BAUD]")?;
-        let (probe, can_baud) = match args.next() {
-            None => (false, None),
-            Some(flag) if flag == "--probe" => (true, None),
+        let path = args.next().ok_or("usage: j2534_probe /absolute/path/to/library.so [--probe | --can-rx BAUD | --obd-check]")?;
+        let (probe, can_baud, obd_check) = match args.next() {
+            None => (false, None, false),
+            Some(flag) if flag == "--probe" => (true, None, false),
+            Some(flag) if flag == "--obd-check" => (true, None, true),
             Some(flag) if flag == "--can-rx" => {
                 let baud = args.next().and_then(|v| v.to_str()?.parse::<u32>().ok())
                     .filter(|v| matches!(v, 125000 | 250000 | 500000 | 1000000))
                     .ok_or("expected CAN baud: 125000, 250000, 500000 or 1000000")?;
-                (true, Some(baud))
+                (true, Some(baud), false)
             }
-            _ => return Err("expected optional --probe or --can-rx BAUD".into()),
+            _ => return Err("expected optional --probe, --can-rx BAUD or --obd-check".into()),
         };
         if args.next().is_some() {
             return Err("unexpected extra argument".into());
         }
-        super::probe::probe(std::path::Path::new(&path), probe, can_baud, &mut |line| println!("{line}"))
+        if obd_check {
+            super::probe::obd_check(std::path::Path::new(&path), &mut |line| println!("{line}"))
+        } else {
+            super::probe::probe(std::path::Path::new(&path), probe, can_baud, &mut |line| println!("{line}"))
+        }
     }
 }
 

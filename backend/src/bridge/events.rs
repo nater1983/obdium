@@ -304,7 +304,16 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
     let window_clone = Arc::clone(&window_arc);
 
     window_clone.listen("connect-elm", move |event| {
-        let _gate = match super::ADAPTER_GATE.try_lock() { Ok(gate) => gate, Err(_) => { eprintln!("Adapter busy; retry connection"); return; } };
+        if ACTIVE_OBD.lock().unwrap().is_some() {
+            return;
+        }
+        let _gate = match super::ADAPTER_GATE.try_lock() {
+            Ok(gate) => gate,
+            Err(_) => {
+                do_send_connection_status(&window_arc, &OBD::new(), "Adapter scan or test busy; retry connection".into(), false);
+                return;
+            }
+        };
         if ACTIVE_OBD.lock().unwrap().is_some() {
             return;
         }

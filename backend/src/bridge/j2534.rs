@@ -17,7 +17,7 @@ pub struct ProbeReport {
 }
 
 #[tauri::command]
-pub async fn j2534_probe(library: String, can_baud: Option<u32>) -> Result<ProbeReport, String> {
+pub async fn j2534_probe(library: String, can_baud: Option<u32>, obd_check: Option<bool>) -> Result<ProbeReport, String> {
     #[cfg(target_os = "linux")]
     {
         tauri::async_runtime::spawn_blocking(move || {
@@ -29,17 +29,22 @@ pub async fn j2534_probe(library: String, can_baud: Option<u32>) -> Result<Probe
             let driver = obdium::j2534::discover().into_iter()
                 .find(|d| d.library == std::path::Path::new(&library))
                 .ok_or("Selected driver is no longer installed")?;
-            if can_baud.is_some() && !driver.can {
+            let obd_check = obd_check.unwrap_or(false);
+            if (can_baud.is_some() || obd_check) && !driver.can {
                 return Err("The selected descriptor does not advertise CAN support".into());
             }
             let mut lines = Vec::new();
-            let result = obdium::j2534::probe::probe(&driver.library, true, can_baud, &mut |line| lines.push(line));
+            let result = if obd_check {
+                obdium::j2534::probe::obd_check(&driver.library, &mut |line| lines.push(line))
+            } else {
+                obdium::j2534::probe::probe(&driver.library, true, can_baud, &mut |line| lines.push(line))
+            };
             Ok(ProbeReport { ok: result.is_ok(), lines, error: result.err() })
         }).await.map_err(|e| e.to_string())?
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (library, can_baud);
+        let _ = (library, can_baud, obd_check);
         Err("Native J2534 probing is currently Linux-only".into())
     }
 }

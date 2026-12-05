@@ -4,6 +4,7 @@ const select = document.getElementById("j2534-driver");
 const refresh = document.getElementById("j2534-refresh");
 const probe = document.getElementById("j2534-probe");
 const can = document.getElementById("j2534-can");
+const obd = document.getElementById("j2534-obd");
 const output = document.getElementById("j2534-result");
 const path = document.getElementById("j2534-driver-path");
 let drivers = [];
@@ -14,6 +15,7 @@ function update() {
   path.textContent = driver?.library || "No native J2534 driver found";
   probe.disabled = busy || !driver;
   can.disabled = busy || !driver?.can;
+  obd.disabled = busy || !driver?.can;
   refresh.disabled = busy;
   select.disabled = busy;
 }
@@ -43,14 +45,14 @@ async function discover() {
   }
 }
 
-async function run(canBaud) {
+async function run(canBaud, obdCheck = false) {
   const driver = drivers[select.selectedIndex];
   if (busy || !driver) return;
   busy = true;
   update();
   output.textContent = "Testing " + driver.name + "…";
   try {
-    const report = await invoke("j2534_probe", { library: driver.library, canBaud });
+    const report = await invoke("j2534_probe", { library: driver.library, canBaud, obdCheck });
     output.textContent = [...report.lines, report.ok ? "PASS" : "FAIL: " + report.error].join("\n");
   } catch (err) {
     output.textContent = "FAIL: " + String(err);
@@ -63,4 +65,5 @@ select.addEventListener("change", update);
 refresh.addEventListener("click", discover);
 probe.addEventListener("click", () => run(null));
 can.addEventListener("click", () => run(500000));
+obd.addEventListener("click", () => run(null, true));
 discover();
