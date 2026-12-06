@@ -928,16 +928,34 @@ pub(crate) fn reassemble_iso_tp(raw: &str) -> Vec<(String, Vec<u8>, Framing)> {
     done
 }
 
+/// ELM adapters with headers disabled may include the ISO-TP single-frame
+/// length byte on a bare line. Normalize that form without changing ordinary
+/// headerless payloads, which begin directly with 46.
+fn mode06_payload(payload: &[u8], framing: Framing) -> &[u8] {
+    if framing == Framing::Bare
+        && payload.len() > 1
+        && payload.get(1) == Some(&0x46)
+        && payload[0] as usize == payload.len() - 1
+    {
+        &payload[1..]
+    } else {
+        payload
+    }
+}
+
 /// Decode the 32-bit supported-MID bitmap returned by 0600, 0620, etc.
 /// Bit 31 is the first MID in the range; bit 0 is the last.
 fn decode_mode06_supported_mids(raw: &str, base_mid: u8) -> Vec<u8> {
     let mut supported = Vec::new();
 
-    for (_, payload, framing) in reassemble_iso_tp(raw) {
+    for (_, raw_payload, framing) in reassemble_iso_tp(raw) {
         // Pre-CAN Mode 06 responses use a different record layout and do not
         // carry the CAN UASID field decoded by this implementation.
-        if framing == Framing::Legacy
-            || payload.len() < 6
+        if framing == Framing::Legacy {
+            continue;
+        }
+        let payload = mode06_payload(&raw_payload, framing);
+        if payload.len() < 6
             || payload.first() != Some(&0x46)
             || payload.get(1) != Some(&base_mid)
         {
@@ -966,12 +984,12 @@ fn decode_mode06_supported_mids(raw: &str, base_mid: u8) -> Vec<u8> {
 fn decode_mode06_results(raw: &str, requested_mid: u8) -> Vec<Mode06TestResult> {
     let mut results = Vec::new();
 
-    for (ecu, payload, framing) in reassemble_iso_tp(raw) {
-        if framing == Framing::Legacy
-            || payload.len() < 10
-            || payload[0] != 0x46
-            || payload[1] != requested_mid
-        {
+    for (ecu, raw_payload, framing) in reassemble_iso_tp(raw) {
+        if framing == Framing::Legacy {
+            continue;
+        }
+        let payload = mode06_payload(&raw_payload, framing);
+        if payload.len() < 10 || payload[0] != 0x46 || payload[1] != requested_mid {
             continue;
         }
 
@@ -1251,6 +1269,12 @@ mod mode06_tests {
     #[test]
     fn supported_mid_bitmap_uses_msb_first_and_handles_range_end() {
         let raw = "7E8 06 46 00 80 00 00 01 \r";
+        assert_eq!(decode_mode06_supported_mids(raw, 0x00), [0x01, 0x20]);
+    }
+
+    #[test]
+    fn supported_mid_bitmap_accepts_headerless_single_frame_length() {
+        let raw = "06 46 00 80 00 00 01\r";
         assert_eq!(decode_mode06_supported_mids(raw, 0x00), [0x01, 0x20]);
     }
 
