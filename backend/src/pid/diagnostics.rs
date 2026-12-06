@@ -248,6 +248,28 @@ pub struct FreezeFrame {
     pub readings: Vec<FreezeFrameReading>,
 }
 
+/// One on-board monitoring test result returned by service 06.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Mode06TestResult {
+    /// Responding ECU address as printed by the adapter (for example, "7E8").
+    /// Empty when the adapter has CAN headers disabled.
+    pub ecu: String,
+    pub monitor_id: u8,
+    pub test_id: u8,
+    pub unit_and_scaling_id: u8,
+    /// Original 16-bit values are retained even when the scaling ID is unknown.
+    pub test_value_raw: u16,
+    pub min_test_limit_raw: u16,
+    pub max_test_limit_raw: u16,
+    /// Standard-scaled values. None means the UASID is unknown or non-numeric.
+    pub test_value: Option<f64>,
+    pub min_test_limit: Option<f64>,
+    pub max_test_limit: Option<f64>,
+    pub unit: Option<&'static str>,
+    /// None when the UASID cannot be interpreted safely.
+    pub passed: Option<bool>,
+}
+
 /// What a freeze frame reading's bytes mean.
 enum Reading {
     /// value = f(A, B), in `unit`, shown with `decimals`
@@ -555,20 +577,31 @@ impl OBD {
         tests
     }
 
-    pub fn get_test_results(&mut self) {
-        // TODO. Test and get a mode 06 response
-        if let Err(err) = self.send_command(&mut Command::new_svc(b"06")) {
-            println!("when sending test results. mode 06: {err}");
+    /// Reads supported Mode 06 monitor IDs, then requests each supported monitor.
+    ///
+    /// Mode 06 is implemented here for the CAN response format (service 46).
+    /// Every request uses request_raw so recording and Demo Mode replay work
+    /// the same way as the other diagnostic requests.
+    pub fn get_test_results(&mut self) -> Vec<Mode06TestResult> {
+        let mut supported_mids = Vec::new();
+
+        // Each request reports support for the next 32 monitor IDs:
+        // 0600 -> 01-20, 0620 -> 21-40, ... , 06E0 -> E1-FF.
+        for base_mid in (0u8..=0xE0).step_by(0x20) {
+            let raw = self.request_raw(&format!("06{base_mid:02X}"));
+            supported_mids.extend(decode_mode06_supported_mids(&raw, base_mid));
         }
 
-        match self.read_until(b'>') {
-            Ok(raw_response) => {
-                println!("< {}", raw_response.escape_default());
-            }
-            Err(err) => {
-                println!("when getting test results. mode 06: {err}");
-            }
+        supported_mids.sort_unstable();
+        supported_mids.dedup();
+
+        let mut results = Vec::new();
+        for monitor_id in supported_mids {
+            let raw = self.request_raw(&format!("06{monitor_id:02X}"));
+            results.extend(decode_mode06_results(&raw, monitor_id));
         }
+
+        results
     }
 
     pub fn has_check_engine_light(&mut self) -> bool {
@@ -888,6 +921,226 @@ pub(crate) fn reassemble_iso_tp(raw: &str) -> Vec<(String, Vec<u8>, Framing)> {
     done
 }
 
+/// Decode the 32-bit supported-MID bitmap returned by 0600, 0620, etc.
+/// Bit 31 is the first MID in the range; bit 0 is the last.
+fn decode_mode06_supported_mids(raw: &str, base_mid: u8) -> Vec<u8> {
+    let mut supported = Vec::new();
+
+    for (_, payload, framing) in reassemble_iso_tp(raw) {
+        // Pre-CAN Mode 06 responses use a different record layout and do not
+        // carry the CAN UASID field decoded by this implementation.
+        if framing == Framing::Legacy
+            || payload.len() < 6
+            || payload.first() != Some(&0x46)
+            || payload.get(1) != Some(&base_mid)
+        {
+            continue;
+        }
+
+        for (byte_index, byte) in payload[2..6].iter().enumerate() {
+            for bit_index in 0..8 {
+                if byte & (1 << (7 - bit_index)) == 0 {
+                    continue;
+                }
+
+                let mid = base_mid as u16 + 1 + (byte_index as u16 * 8) + bit_index as u16;
+                if mid <= u8::MAX as u16 {
+                    supported.push(mid as u8);
+                }
+            }
+        }
+    }
+
+    supported
+}
+
+/// Decode the CAN Mode 06 response for one requested monitor ID.
+/// Each test record is: TID, UASID, value(2), minimum(2), maximum(2).
+fn decode_mode06_results(raw: &str, requested_mid: u8) -> Vec<Mode06TestResult> {
+    let mut results = Vec::new();
+
+    for (ecu, payload, framing) in reassemble_iso_tp(raw) {
+        if framing == Framing::Legacy
+            || payload.len() < 10
+            || payload[0] != 0x46
+            || payload[1] != requested_mid
+        {
+            continue;
+        }
+
+        for record in payload[2..].chunks_exact(8) {
+            let test_id = record[0];
+            let uasid = record[1];
+            let test_value_raw = u16::from_be_bytes([record[2], record[3]]);
+            let min_test_limit_raw = u16::from_be_bytes([record[4], record[5]]);
+            let max_test_limit_raw = u16::from_be_bytes([record[6], record[7]]);
+            let scaling = mode06_scaling(uasid);
+
+            let test_value = scaling.and_then(|uas| uas.apply(test_value_raw));
+            let min_test_limit = scaling.and_then(|uas| uas.apply(min_test_limit_raw));
+            let max_test_limit = scaling.and_then(|uas| uas.apply(max_test_limit_raw));
+            let passed = match (scaling, test_value, min_test_limit, max_test_limit) {
+                (Some(uas), Some(value), Some(minimum), Some(maximum))
+                    if !uas.bitfield && minimum <= maximum =>
+                {
+                    Some(value >= minimum && value <= maximum)
+                }
+                _ => None,
+            };
+
+            results.push(Mode06TestResult {
+                ecu: ecu.clone(),
+                monitor_id: requested_mid,
+                test_id,
+                unit_and_scaling_id: uasid,
+                test_value_raw,
+                min_test_limit_raw,
+                max_test_limit_raw,
+                test_value,
+                min_test_limit,
+                max_test_limit,
+                unit: scaling.map(|uas| uas.unit),
+                passed,
+            });
+        }
+    }
+
+    results
+}
+
+#[derive(Clone, Copy)]
+struct Mode06Scaling {
+    signed: bool,
+    scale: f64,
+    offset: f64,
+    unit: &'static str,
+    bitfield: bool,
+}
+
+impl Mode06Scaling {
+    fn numeric(signed: bool, scale: f64, unit: &'static str) -> Self {
+        Self { signed, scale, offset: 0.0, unit, bitfield: false }
+    }
+
+    fn with_offset(scale: f64, offset: f64, unit: &'static str) -> Self {
+        Self { signed: false, scale, offset, unit, bitfield: false }
+    }
+
+    fn bitfield() -> Self {
+        Self { signed: false, scale: 1.0, offset: 0.0, unit: "bitfield", bitfield: true }
+    }
+
+    fn apply(self, raw: u16) -> Option<f64> {
+        if self.bitfield {
+            return None;
+        }
+        let value = if self.signed { (raw as i16) as f64 } else { raw as f64 };
+        Some(value * self.scale + self.offset)
+    }
+}
+
+/// Standard UASID definitions. Unknown identifiers remain available as raw
+/// values instead of being assigned an assumed unit or signedness.
+fn mode06_scaling(uasid: u8) -> Option<Mode06Scaling> {
+    use Mode06Scaling as S;
+
+    Some(match uasid {
+        0x01 => S::numeric(false, 1.0, "count"),
+        0x02 => S::numeric(false, 0.1, "count"),
+        0x03 => S::numeric(false, 0.01, "count"),
+        0x04 => S::numeric(false, 0.001, "count"),
+        0x05 => S::numeric(false, 0.0000305, "count"),
+        0x06 => S::numeric(false, 0.000305, "count"),
+        0x07 => S::numeric(false, 0.25, "rpm"),
+        0x08 => S::numeric(false, 0.01, "km/h"),
+        0x09 => S::numeric(false, 1.0, "km/h"),
+        0x0A => S::numeric(false, 0.122, "mV"),
+        0x0B => S::numeric(false, 0.001, "V"),
+        0x0C => S::numeric(false, 0.01, "V"),
+        0x0D => S::numeric(false, 0.00390625, "mA"),
+        0x0E => S::numeric(false, 0.001, "A"),
+        0x0F => S::numeric(false, 0.01, "A"),
+        0x10 => S::numeric(false, 1.0, "ms"),
+        0x11 => S::numeric(false, 100.0, "ms"),
+        0x12 => S::numeric(false, 1.0, "s"),
+        0x13 => S::numeric(false, 1.0, "mΩ"),
+        0x14 => S::numeric(false, 1.0, "Ω"),
+        0x15 => S::numeric(false, 1.0, "kΩ"),
+        0x16 => S::with_offset(0.1, -40.0, "°C"),
+        0x17 => S::numeric(false, 0.01, "kPa"),
+        0x18 => S::numeric(false, 0.0117, "kPa"),
+        0x19 => S::numeric(false, 0.079, "kPa"),
+        0x1A => S::numeric(false, 1.0, "kPa"),
+        0x1B => S::numeric(false, 10.0, "kPa"),
+        0x1C => S::numeric(false, 0.01, "degree"),
+        0x1D => S::numeric(false, 0.5, "degree"),
+        0x1E => S::numeric(false, 0.0000305, "ratio"),
+        0x1F => S::numeric(false, 0.05, "ratio"),
+        0x20 => S::numeric(false, 0.00390625, "ratio"),
+        0x21 => S::numeric(false, 1.0, "mHz"),
+        0x22 => S::numeric(false, 1.0, "Hz"),
+        0x23 => S::numeric(false, 1.0, "kHz"),
+        0x24 => S::numeric(false, 1.0, "count"),
+        0x25 => S::numeric(false, 1.0, "km"),
+        0x26 => S::numeric(false, 0.1, "mV/ms"),
+        0x27 => S::numeric(false, 0.01, "g/s"),
+        0x28 => S::numeric(false, 1.0, "g/s"),
+        0x29 => S::numeric(false, 0.25, "Pa/s"),
+        0x2A => S::numeric(false, 0.001, "kg/h"),
+        0x2B => S::numeric(false, 1.0, "count"),
+        0x2C => S::numeric(false, 0.01, "g/cylinder"),
+        0x2D => S::numeric(false, 0.01, "mg/stroke"),
+        0x2E => S::bitfield(),
+        0x2F => S::numeric(false, 0.01, "%"),
+        0x30 => S::numeric(false, 0.001526, "%"),
+        0x31 => S::numeric(false, 0.001, "L"),
+        0x32 => S::numeric(false, 0.0000305, "in"),
+        0x33 => S::numeric(false, 0.00024414, "ratio"),
+        0x34 => S::numeric(false, 1.0, "min"),
+        0x35 => S::numeric(false, 10.0, "ms"),
+        0x36 => S::numeric(false, 0.01, "g"),
+        0x37 => S::numeric(false, 0.1, "g"),
+        0x38 => S::numeric(false, 1.0, "g"),
+        0x39 => S::with_offset(0.01, -327.68, "%"),
+        0x3A => S::numeric(false, 0.001, "g"),
+        0x3B => S::numeric(false, 0.0001, "g"),
+        0x3C => S::numeric(false, 0.1, "µs"),
+        0x3D => S::numeric(false, 0.01, "mA"),
+        0x3E => S::numeric(false, 0.00006103516, "mm²"),
+        0x3F => S::numeric(false, 0.01, "L"),
+        0x40 => S::numeric(false, 1.0, "ppm"),
+        0x41 => S::numeric(false, 0.01, "µA"),
+        0x81 => S::numeric(true, 1.0, "count"),
+        0x82 => S::numeric(true, 0.1, "count"),
+        0x83 => S::numeric(true, 0.01, "count"),
+        0x84 => S::numeric(true, 0.001, "count"),
+        0x85 => S::numeric(true, 0.0000305, "count"),
+        0x86 => S::numeric(true, 0.000305, "count"),
+        0x87 => S::numeric(true, 1.0, "ppm"),
+        0x8A => S::numeric(true, 0.122, "mV"),
+        0x8B => S::numeric(true, 0.001, "V"),
+        0x8C => S::numeric(true, 0.01, "V"),
+        0x8D => S::numeric(true, 0.00390625, "mA"),
+        0x8E => S::numeric(true, 0.001, "A"),
+        0x90 => S::numeric(true, 1.0, "ms"),
+        0x96 => S::numeric(true, 0.1, "°C"),
+        0x99 => S::numeric(true, 0.1, "kPa"),
+        0x9C => S::numeric(true, 0.01, "degree"),
+        0x9D => S::numeric(true, 0.5, "degree"),
+        0xA8 => S::numeric(true, 1.0, "g/s"),
+        0xA9 => S::numeric(true, 0.25, "Pa/s"),
+        0xAD => S::numeric(true, 0.01, "mg/stroke"),
+        0xAE => S::numeric(true, 0.1, "mg/stroke"),
+        0xAF => S::numeric(true, 0.01, "%"),
+        0xB0 => S::numeric(true, 0.003052, "%"),
+        0xB1 => S::numeric(true, 2.0, "mV/s"),
+        0xFC => S::numeric(true, 0.01, "kPa"),
+        0xFD => S::numeric(true, 0.001, "kPa"),
+        0xFE => S::numeric(true, 0.25, "Pa"),
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod dtc_tests {
     use super::*;
@@ -981,6 +1234,75 @@ mod dtc_tests {
             )),
             ["P0133"]
         );
+    }
+}
+
+#[cfg(test)]
+mod mode06_tests {
+    use super::*;
+
+    #[test]
+    fn supported_mid_bitmap_uses_msb_first_and_handles_range_end() {
+        let raw = "7E8 06 46 00 80 00 00 01 \r";
+        assert_eq!(decode_mode06_supported_mids(raw, 0x00), [0x01, 0x20]);
+    }
+
+    #[test]
+    fn decodes_mode06_record_and_scales_count_values() {
+        // 46 21, TID 80, UASID 24 (count), value 100, min 0, max 200.
+        let raw = "7E8 10 0A 46 21 80 24 00 64\r7E8 21 00 00 00 C8 00 00 00\r";
+        let results = decode_mode06_results(raw, 0x21);
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].ecu, "7E8");
+        assert_eq!(results[0].monitor_id, 0x21);
+        assert_eq!(results[0].test_id, 0x80);
+        assert_eq!(results[0].unit_and_scaling_id, 0x24);
+        assert_eq!(results[0].test_value_raw, 100);
+        assert_eq!(results[0].min_test_limit_raw, 0);
+        assert_eq!(results[0].max_test_limit_raw, 200);
+        assert_eq!(results[0].test_value, Some(100.0));
+        assert_eq!(results[0].unit, Some("count"));
+        assert_eq!(results[0].passed, Some(true));
+    }
+
+    #[test]
+    fn decodes_multiple_records_and_signed_values() {
+        let raw = concat!(
+            "7E8 10 12 46 21 80 24 00 64\r",
+            "7E8 21 00 00 00 C8 81 81 FF\r",
+            "7E8 22 9C FF FF 00 00 00 00\r"
+        );
+        let results = decode_mode06_results(raw, 0x21);
+
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].test_value, Some(100.0));
+        assert_eq!(results[0].passed, Some(true));
+        assert_eq!(results[1].test_value, Some(-100.0));
+        assert_eq!(results[1].min_test_limit, Some(-1.0));
+        assert_eq!(results[1].max_test_limit, Some(0.0));
+        assert_eq!(results[1].passed, Some(false));
+    }
+
+    #[test]
+    fn preserves_raw_values_when_uasid_is_unknown() {
+        let raw = "7E8 10 0A 46 21 01 7F 12 34\r7E8 21 56 78 9A BC 00 00 00\r";
+        let results = decode_mode06_results(raw, 0x21);
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].test_value_raw, 0x1234);
+        assert_eq!(results[0].min_test_limit_raw, 0x5678);
+        assert_eq!(results[0].max_test_limit_raw, 0x9ABC);
+        assert_eq!(results[0].test_value, None);
+        assert_eq!(results[0].unit, None);
+        assert_eq!(results[0].passed, None);
+    }
+
+    #[test]
+    fn ignores_wrong_mid_negative_and_truncated_responses() {
+        assert!(decode_mode06_results("NO DATA\r", 0x21).is_empty());
+        assert!(decode_mode06_results("7E8 06 46 22 80 24 00 64 00\r", 0x21).is_empty());
+        assert!(decode_mode06_results("7E8 06 46 21 80 24 00 64 00\r", 0x21).is_empty());
     }
 }
 
