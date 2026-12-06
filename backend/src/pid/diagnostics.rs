@@ -1067,7 +1067,7 @@ impl Mode06Scaling {
 /// Standard UASID definitions. Unknown identifiers remain available as raw
 /// values instead of being assigned an assumed unit or signedness.
 fn mode06_scaling(uasid: u8) -> Option<Mode06Scaling> {
-    use Mode06Scaling as S;
+    use self::Mode06Scaling as S;
 
     Some(match uasid {
         0x01 => S::numeric(false, 1.0, "count"),
