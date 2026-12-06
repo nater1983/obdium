@@ -14,6 +14,7 @@
     <script type="module" src="scripts/graphs.js"></script>
     <script type="module" src="scripts/pids.js"></script>
     <script type="module" src="scripts/readiness.js"></script>
+    <script type="module" src="scripts/mode06.js"></script>
     <script type="module" src="scripts/dtcs.js"></script>
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="layout.css" />
@@ -29,6 +30,7 @@
     <link rel="stylesheet" href="components/graphs.css" />
     <link rel="stylesheet" href="components/pid-list.css" />
     <link rel="stylesheet" href="components/dtcs.css" />
+    <link rel="stylesheet" href="components/mode06.css" />
 
     <link rel="stylesheet" href="fonts.css" />
   </head>
@@ -151,6 +153,30 @@
             d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"
           />
           <path d="m9 14 2 2 4-4" />
+        </svg>
+      </button>
+      <button
+        class="sidebar-button"
+        data-tooltip="ON-BOARD TEST RESULTS"
+        data-screen="mode06-tests"
+      >
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="30"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.9"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          class="sidebar-button-img"
+        >
+          <path d="M4 19V5" />
+          <path d="M4 19h17" />
+          <path d="M8 16v-4" />
+          <path d="M12 16V8" />
+          <path d="M16 16V5" />
+          <path d="M20 16v-7" />
         </svg>
       </button>
       <!-- <button
@@ -672,6 +698,43 @@
           FINISHED RUNNING.
         </div>
         <div id="readiness-tests-list" class="readiness-list"></div>
+      </div>
+
+      <div id="mode06-tests" class="screen" style="display: none">
+        <div id="mode06-header" class="screen-label">
+          ON-BOARD TEST RESULTS (MODE 06)
+        </div>
+        <div class="connection-details" id="mode06-summary">
+          READ THE ECU'S ON-BOARD MONITORING TEST RESULTS
+        </div>
+        <div class="button-row">
+          <button id="mode06-refresh" class="btn">SCAN</button>
+          <button id="mode06-export" class="btn" disabled>EXPORT</button>
+        </div>
+        <div class="mode06-note">
+          TEST VALUES ARE SCALED WHEN THE ECU REPORTS A RECOGNIZED UNIT AND SCALING ID.
+          RAW VALUES ARE PRESERVED FOR UNKNOWN SCALING IDS.
+        </div>
+        <div class="mode06-empty" id="mode06-empty">
+          CONNECT TO A VEHICLE, THEN SCAN FOR MODE 06 ON-BOARD TEST RESULTS.
+        </div>
+        <div class="mode06-table-wrap" id="mode06-table-wrap" style="display: none">
+          <table class="mode06-table">
+            <thead>
+              <tr>
+                <th>ECU</th>
+                <th>MONITOR ID</th>
+                <th>TEST ID</th>
+                <th>UASID</th>
+                <th>TEST VALUE</th>
+                <th>MINIMUM</th>
+                <th>MAXIMUM</th>
+                <th>RESULT</th>
+              </tr>
+            </thead>
+            <tbody id="mode06-results"></tbody>
+          </table>
+        </div>
       </div>
 
       <div id="graphs" class="screen" style="display: none">
