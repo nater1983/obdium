@@ -61,7 +61,7 @@ function monitorLabel(mid) {
 function formatNumber(value) {
   if (!Number.isFinite(value)) return "—";
   if (Number.isInteger(value)) return String(value);
-  return value.toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
+  return value.toFixed(10).replace(/0+$/, "").replace(/\.$/, "");
 }
 
 function formatValue(result, field, rawField) {
