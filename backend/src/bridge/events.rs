@@ -119,6 +119,8 @@ pub fn listen_send_readiness_test(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<O
 pub fn listen_send_mode06_test_results(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
     let window_arc = Arc::new(window.clone());
     let obd_arc = Arc::clone(obd);
+    let emit_window = Arc::clone(&window_arc);
+
     let mode06_test_results_event =
         window_arc.listen("get-mode06-test-results", move |_| {
             PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
@@ -131,7 +133,7 @@ pub fn listen_send_mode06_test_results(window: &Arc<WebviewWindow>, obd: &Arc<Mu
 
             PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
 
-            let _ = window_arc.emit("update-mode06-test-results", results);
+            let _ = emit_window.emit("update-mode06-test-results", results);
         });
 
     for_connection(mode06_test_results_event);
