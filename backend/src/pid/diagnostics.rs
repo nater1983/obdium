@@ -585,7 +585,8 @@ impl OBD {
     pub fn get_test_results(&mut self) -> Vec<Mode06TestResult> {
         // Explicit non-CAN protocols use the older Mode 06 layout. Protocol 0
         // is automatic selection, so allow it and validate the response format.
-        if self.protocol != 0 && !(6..=9).contains(&self.protocol) {
+        let protocol = self.get_protocol_number();
+        if protocol != 0 && !(6..=9).contains(&protocol) {
             return Vec::new();
         }
 
