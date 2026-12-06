@@ -587,7 +587,7 @@ impl OBD {
 
         // Each request reports support for the next 32 monitor IDs:
         // 0600 -> 01-20, 0620 -> 21-40, ... , 06E0 -> E1-FF.
-        for base_mid in (0u8..=0xE0).step_by(0x20) {
+        for base_mid in [0x00, 0x20, 0x40, 0x60, 0x80, 0xA0, 0xC0, 0xE0] {
             let raw = self.request_raw(&format!("06{base_mid:02X}"));
             supported_mids.extend(decode_mode06_supported_mids(&raw, base_mid));
         }
@@ -939,7 +939,7 @@ fn decode_mode06_supported_mids(raw: &str, base_mid: u8) -> Vec<u8> {
 
         for (byte_index, byte) in payload[2..6].iter().enumerate() {
             for bit_index in 0..8 {
-                if byte & (1 << (7 - bit_index)) == 0 {
+                if *byte & (1u8 << (7 - bit_index)) == 0 {
                     continue;
                 }
 
