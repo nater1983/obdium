@@ -923,8 +923,8 @@ pub(crate) fn reassemble_iso_tp(raw: &str) -> Vec<(String, Vec<u8>, Framing)> {
         }
     }
 
-    // Keep whatever arrived of messages that were cut short.
-    done.extend(partial.into_iter().map(|(e, _, b)| (e, b, Framing::IsoTp)));
+    // Only complete ISO-TP messages are valid diagnostic responses.
+    // Incomplete first-frame/consecutive-frame sequences are discarded.
     done
 }
 
@@ -1351,6 +1351,21 @@ mod mode06_tests {
         assert!(decode_mode06_results("NO DATA\r", 0x21).is_empty());
         assert!(decode_mode06_results("7E8 06 46 22 80 24 00 64 00\r", 0x21).is_empty());
         assert!(decode_mode06_results("7E8 06 46 21 80 24 00 64 00\r", 0x21).is_empty());
+    }
+
+    #[test]
+    fn rejects_incomplete_isotp_multiframe_response() {
+        // The first frame declares a 20-byte payload, but only 13 bytes arrive.
+        // Those bytes contain enough data to look like one complete test record.
+        let raw = concat!(
+            "7E8 10 14 46 21 80 24 00 64\r",
+            "7E8 21 00 00 00 C8 00 00 00\r"
+        );
+
+        assert!(
+            decode_mode06_results(raw, 0x21).is_empty(),
+            "incomplete ISO-TP response must not produce Mode 06 records"
+        );
     }
 }
 
