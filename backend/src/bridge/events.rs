@@ -116,6 +116,27 @@ pub fn listen_send_readiness_test(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<O
     for_connection(readiness_test_event);
 }
 
+pub fn listen_send_mode06_test_results(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
+    let window_arc = Arc::new(window.clone());
+    let obd_arc = Arc::clone(obd);
+    let mode06_test_results_event =
+        window_arc.listen("get-mode06-test-results", move |_| {
+            PAUSE_OBD_COUNT.fetch_add(1, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(50));
+
+            let results = {
+                let mut obd = obd_arc.lock().unwrap();
+                obd.get_test_results()
+            };
+
+            PAUSE_OBD_COUNT.fetch_sub(1, Ordering::Relaxed);
+
+            let _ = window_arc.emit("update-mode06-test-results", results);
+        });
+
+    for_connection(mode06_test_results_event);
+}
+
 static PORT_SCAN_RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// What the Connect screen receives for its serial port dropdown.
@@ -340,6 +361,7 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
             listen_change_obd_settings(&window_arc, &obd);
             listen_send_pids(&window_arc, &obd);
             listen_send_readiness_test(&window_arc, &obd);
+            listen_send_mode06_test_results(&window_arc, &obd);
             listen_send_dtcs(&window_arc, &obd);
             listen_clear_dtcs(&window_arc, &obd);
             listen_run_user_command(&window_arc);
