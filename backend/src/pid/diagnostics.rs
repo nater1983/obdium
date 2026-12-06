@@ -1291,6 +1291,23 @@ mod mode06_tests {
     }
 
     #[test]
+    fn keeps_results_separate_for_multiple_ecus() {
+        let raw = concat!(
+            "7E8 10 0A 46 21 80 24 00 64\r",
+            "7E9 10 0A 46 21 80 24 00 32\r",
+            "7E8 21 00 00 00 C8 00 00 00\r",
+            "7E9 21 00 00 00 64 00 00 00\r"
+        );
+        let results = decode_mode06_results(raw, 0x21);
+
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].ecu, "7E8");
+        assert_eq!(results[0].test_value, Some(100.0));
+        assert_eq!(results[1].ecu, "7E9");
+        assert_eq!(results[1].test_value, Some(50.0));
+    }
+
+    #[test]
     fn preserves_raw_values_when_uasid_is_unknown() {
         let raw = "7E8 10 0A 46 21 01 7F 12 34\r7E8 21 56 78 9A BC 00 00 00\r";
         let results = decode_mode06_results(raw, 0x21);
