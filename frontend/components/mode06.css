@@ -1,0 +1,105 @@
+.mode06-note {
+  color: #929292;
+  font-size: 0.72rem;
+  line-height: 1.5;
+  margin: 0 0 12px 1px;
+  max-width: 900px;
+}
+
+.mode06-empty {
+  color: #777;
+  font-size: 0.85rem;
+  line-height: 1.6;
+  padding: 24px 18px;
+  border: 1px dashed #303030;
+  border-radius: 10px;
+  background: #151515;
+}
+
+.mode06-table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid #292929;
+  border-radius: 10px;
+  background: #151515;
+}
+
+.mode06-table {
+  width: 100%;
+  min-width: 900px;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+}
+
+.mode06-table th,
+.mode06-table td {
+  padding: 12px 13px;
+  border-bottom: 1px solid #292929;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.mode06-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #202020;
+  color: #a9a9a9;
+  font-size: 0.67rem;
+  font-weight: 700;
+  letter-spacing: 0.045em;
+}
+
+.mode06-table tbody tr:hover {
+  background: #1d1d1d;
+}
+
+.mode06-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.mode06-ecu {
+  color: #d4dadf;
+  font-weight: 600;
+}
+
+.mode06-id {
+  color: #c4c4c4;
+  font-family: monospace;
+  font-size: 0.82rem;
+}
+
+.mode06-value {
+  color: #f0e9f9;
+  font-variant-numeric: tabular-nums;
+}
+
+.mode06-status {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.mode06-status.pass {
+  color: #77c69a;
+}
+
+.mode06-status.fail {
+  color: #e28b83;
+}
+
+.mode06-status.unscaled {
+  color: #a7a7a7;
+}
+
+@media (max-width: 800px) {
+  .mode06-table {
+    min-width: 820px;
+  }
+
+  .mode06-table th,
+  .mode06-table td {
+    padding: 10px 9px;
+  }
+}
