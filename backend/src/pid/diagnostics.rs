@@ -583,6 +583,12 @@ impl OBD {
     /// Every request uses request_raw so recording and Demo Mode replay work
     /// the same way as the other diagnostic requests.
     pub fn get_test_results(&mut self) -> Vec<Mode06TestResult> {
+        // Explicit non-CAN protocols use the older Mode 06 layout. Protocol 0
+        // is automatic selection, so allow it and validate the response format.
+        if self.protocol != 0 && !(6..=9).contains(&self.protocol) {
+            return Vec::new();
+        }
+
         let mut supported_mids = Vec::new();
 
         // Each request reports support for the next 32 monitor IDs:
