@@ -1019,6 +1019,74 @@ mod live_scan_tests {
     }
 
     #[test]
+    fn compass_second_vehicle_capture_replays_exact_live_values() {
+        // Second real capture from the same matched 05026218AQ WCM.
+        // Keep the raw response bytes exact; semantic field meanings remain
+        // experimental and every decoded observation must remain unverified.
+        let mut expected = LIVE_CAPTURE.to_vec();
+        for (command, reply) in &mut expected {
+            *reply = match *command {
+                PRESSURE_REQUEST => "500 06 61 3B 21 22 22 21 00\\r",
+                "0221200000000000" => "500 07 61 20 21 46 FF A1 C2\\r",
+                "0221250000000000" => "500 04 61 25 00 00 00 00 00\\r",
+                "0221210000000000" => "500 07 61 21 22 4A FF 81 C2\\r",
+                "0221260000000000" => "500 04 61 26 00 00 00 00 00\\r",
+                "0221220000000000" => "500 07 61 22 22 47 FF A1 C2\\r",
+                "0221270000000000" => "500 04 61 27 00 00 00 00 00\\r",
+                "0221230000000000" => "500 07 61 23 21 59 05 03 C0\\r",
+                "0221280000000000" => "500 04 61 28 40 00 00 00 00\\r",
+                "041800FF00000000" => "500 10 08 58 02 55 03 20 55\\r500 21 04 E0 0E 32 05 01 30\\r",
+                _ => *reply,
+            };
+        }
+        let mut replies = expected.into_iter();
+        let trace = run_live_scan(false, |cmd, raw| {
+            let (command, reply) = replies.next().expect("unexpected extra command");
+            assert_eq!(cmd, command);
+            raw.extend_from_slice(reply.as_bytes());
+            Ok(())
+        });
+        assert!(replies.next().is_none(), "capture ended early");
+        assert!(!trace.reconnect_required, "{}", trace.outcome);
+        assert_eq!(trace.module_part_number.as_deref(), Some(CAPTURED_PART));
+        assert_eq!(trace.identified_part_number.as_deref(), Some(CAPTURED_PART));
+        assert_eq!(trace.profile_key.as_deref(), Some("jeep-compass-2014-wcm"));
+        assert!(trace.module_verified);
+        assert_eq!(trace.candidate_pressures_psi, Some([33, 34, 34, 33]));
+        assert_eq!(trace.pressure_agreement, [Some(true); 4]);
+        let aggregate = trace.observation.as_ref().unwrap();
+        assert!(!aggregate.verified);
+        assert_eq!(aggregate.raw_pdu, vec![0x61, 0x3b, 33, 34, 34, 33]);
+        assert_eq!(trace.additional_reads.len(), 9);
+        let expected_sensors = [
+            (33, 20, 0xa1, 0),
+            (34, 24, 0x81, 0),
+            (34, 21, 0xa1, 0),
+            (33, 39, 0x03, 0x40),
+        ];
+        for (i, (pressure, temperature, status, fault)) in expected_sensors.into_iter().enumerate() {
+            let observation = trace.additional_reads[i * 2].observation.as_ref().unwrap();
+            assert!(!observation.verified);
+            let ReadResult::Sensors(sensors) = &observation.result else { panic!("expected sensor record") };
+            assert_eq!(sensors.len(), 1);
+            assert_eq!(sensors[0].slot, i as u8 + 1);
+            assert_eq!(sensors[0].raw_pressure, Some(pressure));
+            assert_eq!(sensors[0].candidate_temperature_c, Some(temperature));
+            assert_eq!(sensors[0].raw_status, Some(status));
+            assert_eq!(sensors[0].sensor_id, None);
+            let diagnostic = trace.additional_reads[i * 2 + 1].observation.as_ref().unwrap();
+            assert!(!diagnostic.verified);
+            assert_eq!(diagnostic.raw_pdu, vec![0x61, 0x25 + i as u8, fault, 0]);
+        }
+        let dtcs = trace.additional_reads[8].observation.as_ref().unwrap();
+        assert!(!dtcs.verified);
+        assert_eq!(dtcs.raw_pdu, vec![0x58, 2, 0x55, 3, 0x20, 0x55, 4, 0xe0]);
+        let ReadResult::Faults(records) = &dtcs.result else { panic!("expected fault records") };
+        assert_eq!(records.iter().map(|f| (f.code.as_str(), f.raw_status)).collect::<Vec<_>>(),
+            vec![("C1503", 0x20), ("C1504", 0xe0)]);
+    }
+
+    #[test]
     fn changed_pressure_byte_is_reported_without_replacing_aggregate() {
         let trace = replay_live_capture(true);
         assert_eq!(trace.pressure_agreement, [Some(false), Some(true), Some(true), Some(true)]);
