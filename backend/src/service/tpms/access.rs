@@ -240,7 +240,7 @@ mod tests {
     fn plans_are_profile_specific_and_read_only() {
         let p = ReadPlan::new(COMPASS, Read::RoadPressures).unwrap();
         assert_eq!(p.request_frame(), [2,0x21,0x3b,0,0,0,0,0]);
-        assert_eq!(p.route().bitrate, None);
+        assert_eq!(p.route().bitrate, Some(500_000));
         let p = ReadPlan::new(TOYOTA, Read::SensorId(5)).unwrap();
         assert_eq!(p.request_frame(), [0x2a,2,0x21,0x13,0,0,0,0]);
         assert_eq!(ReadPlan::new(COMPASS, Read::SensorIds), Err(AccessError::UnsupportedOperation));
