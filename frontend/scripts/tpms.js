@@ -1,4 +1,4 @@
-import { faultSlot, faultSnapshot, compareFaults, describeReferenceDtcStatus } from "./tpms-faults.mjs";
+import { faultSnapshot, compareFaults, describeReferenceDtcStatus } from "./tpms-faults.mjs";
 import { decodeIdentifierRecords, summarizeIdentifiers, identifierSnapshot, compareIdentifierSnapshots } from "./tpms-identifiers.mjs";
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -207,13 +207,12 @@ run.addEventListener("click", async () => {
       const codes = currentFaults;
       const hexStatus = n => "0x" + n.toString(16).toUpperCase().padStart(2,"0");
       if (codes !== null) {
-        faults.textContent = (codes.length ? "Candidate module trouble codes: " + codes.map(f => {
-          const slot = faultSlot(trace.modulePartNumber, f.code);
-          return f.code + (slot === null ? "" : " — Tire pressure sensor " + slot + " internal fault") +
-            " (raw status " + hexStatus(f.rawStatus) + "; " + describeReferenceDtcStatus(trace.modulePartNumber, f.rawStatus) + ")";
-        }).join(" · ") : "Module returned zero fault records (reference decoding).") +
+        faults.textContent = (codes.length ? "Candidate module trouble codes: " + codes.map(f =>
+          f.code + " (raw status " + hexStatus(f.rawStatus) + "; " +
+          describeReferenceDtcStatus(trace.modulePartNumber, f.rawStatus) + ")"
+        ).join(" · ") : "Module returned zero fault records (reference decoding).") +
           (faultComparison ? " Previous valid read: " + faultComparison : "") +
-          (codes.length ? " Status interpretation follows the Chrysler KWP2000 reference; exact module applicability remains unverified." : "");
+          (codes.length ? " Chrysler reference status decoding only; sensor-slot assignment and exact module-specific meaning are unverified." : "");
       } else if (faultRead) faults.textContent = "Module fault codes: unavailable (" + (faultRead.error ?? "unvalidated response") + ")";
       trace.candidatePressuresPsi.forEach((psi, i) => {
         const tile = document.createElement("div");
@@ -245,15 +244,6 @@ run.addEventListener("click", async () => {
           const hex = n => n == null ? "unavailable" : "0x" + n.toString(16).toUpperCase().padStart(2,"0");
           raw.textContent = "Raw status: " + hex(sample?.rawStatus) + " · Fault: " + hex(diagnostic?.rawFaultBits) + " · Warning: " + hex(diagnostic?.rawWarningBits);
           tile.append(raw);
-        }
-        const reported = codes?.filter(f => faultSlot(trace.modulePartNumber, f.code) === i + 1) ?? [];
-        if (reported.length) {
-          const faultNote = document.createElement("p");
-          faultNote.textContent = "Module-reported sensor fault: " + reported.map(f =>
-            f.code + " (raw status " + hexStatus(f.rawStatus) + "; " +
-            describeReferenceDtcStatus(trace.modulePartNumber, f.rawStatus) + ")").join(", ") +
-            ". Reference interpretation; exact module applicability and wheel location unverified.";
-          tile.append(faultNote);
         }
         slots.append(tile);
       });
