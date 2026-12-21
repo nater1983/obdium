@@ -541,6 +541,29 @@ pub(crate) fn scan_port(port: &mut dyn SerialPort, research_identifiers: bool) -
 #[cfg(test)]
 mod live_scan_tests {
     use super::*;
+
+    #[test]
+    fn identification_part_number_is_parsed_before_catalog_resolution() {
+        let known = IdentificationObservation {
+            declared_pdu_length: 22,
+            captured_pdu_hex: "5A 87 03 64 82 56 FF 36 0E 32 05 01 30 35 30 32 36 32 31 38 41 51".into(),
+            complete: true,
+            frame_count: 4,
+        };
+        assert_eq!(identification_part_number(&known).as_deref(), Some("05026218AQ"));
+        assert_eq!(
+            crate::service::tpms::catalog::identify_by_part_number("05026218AQ"),
+            Some(Profile::Vehicle(TpmsTarget::JeepCompass2014Wcm))
+        );
+
+        let mut unknown = known.clone();
+        unknown.captured_pdu_hex = unknown.captured_pdu_hex.replace("41 51", "41 52");
+        assert_eq!(identification_part_number(&unknown).as_deref(), Some("05026218AR"));
+        assert_eq!(crate::service::tpms::catalog::identify_by_part_number("05026218AR"), None);
+
+        unknown.complete = false;
+        assert_eq!(identification_part_number(&unknown), None);
+    }
     fn response(command: &str) -> &'static str {
         match command {
             "ATDPN" => "6\r",
