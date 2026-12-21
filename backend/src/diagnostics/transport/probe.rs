@@ -650,14 +650,27 @@ where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
             return Err(TransportError::UnexpectedReply);
         }
 
-        if module_profile == Profile::Vehicle(TpmsTarget::JeepCompass2014Wcm) {
-            for slot in 1..=4 {
-                additional_read(&mut trace, &mut exchange, module_profile, Read::Sensor(slot), format!("Sensor slot {slot}"))?;
-                additional_read(&mut trace, &mut exchange, module_profile, Read::SensorDiagnostic(slot), format!("Slot {slot} diagnostics"))?;
+        // Additional reads come from the matched profile's operation catalog,
+        // not from a vehicle-name switch in the scanner.
+        for slot in 1..=5 {
+            if module_descriptor.supports(Read::Sensor(slot)) {
+                additional_read(&mut trace, &mut exchange, module_profile, Read::Sensor(slot),
+                    format!("Sensor slot {slot}"))?;
             }
-            additional_read(&mut trace, &mut exchange, module_profile, Read::TroubleCodes, "Module trouble codes".into())?;
-            if research_identifiers {
-                for slot in 1..=4 {
+        }
+        for slot in 1..=4 {
+            if module_descriptor.supports(Read::SensorDiagnostic(slot)) {
+                additional_read(&mut trace, &mut exchange, module_profile, Read::SensorDiagnostic(slot),
+                    format!("Slot {slot} diagnostics"))?;
+            }
+        }
+        if module_descriptor.supports(Read::TroubleCodes) {
+            additional_read(&mut trace, &mut exchange, module_profile, Read::TroubleCodes,
+                "Module trouble codes".into())?;
+        }
+        if research_identifiers && module_descriptor.supports(Read::CandidateIdentifier(1)) {
+            for slot in 1..=4 {
+                if module_descriptor.supports(Read::CandidateIdentifier(slot)) {
                     additional_read(&mut trace, &mut exchange, module_profile, Read::CandidateIdentifier(slot),
                         format!("Unclassified identifier 0x{:02X}", 0x2f + slot))?;
                 }
