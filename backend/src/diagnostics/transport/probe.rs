@@ -1026,19 +1026,25 @@ mod live_scan_tests {
         let mut expected = LIVE_CAPTURE.to_vec();
         for (command, reply) in &mut expected {
             *reply = match *command {
-                PRESSURE_REQUEST => "500 06 61 3B 21 22 22 21 00\\r",
-                "0221200000000000" => "500 07 61 20 21 46 FF A1 C2\\r",
-                "0221250000000000" => "500 04 61 25 00 00 00 00 00\\r",
-                "0221210000000000" => "500 07 61 21 22 4A FF 81 C2\\r",
-                "0221260000000000" => "500 04 61 26 00 00 00 00 00\\r",
-                "0221220000000000" => "500 07 61 22 22 47 FF A1 C2\\r",
-                "0221270000000000" => "500 04 61 27 00 00 00 00 00\\r",
-                "0221230000000000" => "500 07 61 23 21 59 05 03 C0\\r",
-                "0221280000000000" => "500 04 61 28 40 00 00 00 00\\r",
-                "041800FF00000000" => "500 10 08 58 02 55 03 20 55\\r500 21 04 E0 0E 32 05 01 30\\r",
+                PRESSURE_REQUEST => "500 06 61 3B 21 22 22 21 00\r",
+                "0221200000000000" => "500 07 61 20 21 46 FF A1 C2\r",
+                "0221250000000000" => "500 04 61 25 00 00 00 00 00\r",
+                "0221210000000000" => "500 07 61 21 22 4A FF 81 C2\r",
+                "0221260000000000" => "500 04 61 26 00 00 00 00 00\r",
+                "0221220000000000" => "500 07 61 22 22 47 FF A1 C2\r",
+                "0221270000000000" => "500 04 61 27 00 00 00 00 00\r",
+                "0221230000000000" => "500 07 61 23 21 59 05 03 C0\r",
+                "0221280000000000" => "500 04 61 28 40 00 00 00 00\r",
+                "041800FF00000000" => "500 10 08 58 02 55 03 20 55\r500 21 04 E0 0E 32 05 01 30\r",
                 _ => *reply,
             };
         }
+        // Match the real scan order: identify the module before the
+        // aggregate pressure request.
+        let pressure_index = expected.iter().position(|(command, _)| *command == PRESSURE_REQUEST).unwrap();
+        let pressure = expected.remove(pressure_index);
+        let identification_index = expected.iter().position(|(command, _)| *command == IDENTIFICATION_REQUEST).unwrap();
+        expected.insert(identification_index + 1, pressure);
         let mut replies = expected.into_iter();
         let trace = run_live_scan(false, |cmd, raw| {
             let (command, reply) = replies.next().expect("unexpected extra command");
