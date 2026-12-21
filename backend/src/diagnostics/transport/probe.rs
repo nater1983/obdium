@@ -398,6 +398,7 @@ fn compare_pressure_records(trace: &mut ProbeTrace) {
     }
 }
 
+#[cfg(test)]
 fn run_live_scan<F>(research_identifiers: bool, mut exchange: F) -> ProbeTrace
 where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
     let mut trace = ProbeTrace {
@@ -705,6 +706,52 @@ pub(crate) fn scan_port(port: &mut dyn SerialPort, vehicle_target: TpmsTarget, r
 #[cfg(test)]
 mod live_scan_tests {
     use super::*;
+
+    #[test]
+    fn profile_scan_identifies_module_before_requesting_pressure_data() {
+        let mut commands = Vec::new();
+        let trace = run_profile_scan(TpmsTarget::JeepCompass2014Wcm, false, |cmd, raw| {
+            commands.push(cmd.to_owned());
+            let reply = match cmd {
+                "ATDPN" => "6\\r",
+                IDENTIFICATION_REQUEST => CAPTURED_IDENT,
+                PRESSURE_REQUEST => "500 06 61 3B 21 22 22 21 00\\r",
+                "0100" => "7E8 06 41 00 BE 3F A8 13\\r",
+                _ if cmd.starts_with("0221") || cmd.starts_with("0418") => "NO DATA\\r",
+                _ => "OK\\r",
+            };
+            raw.extend_from_slice(reply.as_bytes());
+            Ok(())
+        });
+        let identification_index = commands.iter().position(|cmd| cmd == IDENTIFICATION_REQUEST).unwrap();
+        let pressure_index = commands.iter().position(|cmd| cmd == PRESSURE_REQUEST).unwrap();
+        assert!(identification_index < pressure_index, "module identity must precede profile reads");
+        assert_eq!(trace.module_part_number.as_deref(), Some(CAPTURED_PART));
+        assert_eq!(trace.profile_key.as_deref(), Some("jeep-compass-2014-wcm"));
+        assert!(trace.module_verified);
+        assert!(!trace.reconnect_required, "{}", trace.outcome);
+    }
+
+    #[test]
+    fn profile_scan_does_not_request_pressure_for_an_unknown_module() {
+        let mut commands = Vec::new();
+        let trace = run_profile_scan(TpmsTarget::JeepCompass2014Wcm, false, |cmd, raw| {
+            commands.push(cmd.to_owned());
+            let reply = match cmd {
+                "ATDPN" => "6\\r",
+                IDENTIFICATION_REQUEST => CAPTURED_IDENT.replace("41 51", "41 52").leak(),
+                "0100" => "7E8 06 41 00 BE 3F A8 13\\r",
+                _ => "OK\\r",
+            };
+            raw.extend_from_slice(reply.as_bytes());
+            Ok(())
+        });
+        assert!(commands.iter().any(|cmd| cmd == IDENTIFICATION_REQUEST));
+        assert!(!commands.iter().any(|cmd| cmd == PRESSURE_REQUEST));
+        assert!(!trace.module_verified);
+        assert_eq!(trace.identified_part_number.as_deref(), Some("05026218AR"));
+        assert!(!trace.reconnect_required, "{}", trace.outcome);
+    }
 
     #[test]
     fn identification_part_number_is_parsed_before_catalog_resolution() {
