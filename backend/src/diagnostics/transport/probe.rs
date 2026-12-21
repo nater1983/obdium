@@ -735,11 +735,12 @@ mod live_scan_tests {
     #[test]
     fn profile_scan_does_not_request_pressure_for_an_unknown_module() {
         let mut commands = Vec::new();
+        let unknown_ident = CAPTURED_IDENT.replace("41 51", "41 52");
         let trace = run_profile_scan(TpmsTarget::JeepCompass2014Wcm, false, |cmd, raw| {
             commands.push(cmd.to_owned());
             let reply = match cmd {
                 "ATDPN" => "6\\r",
-                IDENTIFICATION_REQUEST => CAPTURED_IDENT.replace("41 51", "41 52").leak(),
+                IDENTIFICATION_REQUEST => unknown_ident.as_str(),
                 "0100" => "7E8 06 41 00 BE 3F A8 13\\r",
                 _ => "OK\\r",
             };
