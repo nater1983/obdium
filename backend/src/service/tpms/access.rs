@@ -109,14 +109,13 @@ pub struct Observation {
 
 impl ReadPlan {
     pub fn new(profile: Profile, operation: Read) -> Result<Self, AccessError> {
+        let descriptor = super::catalog::descriptor(profile);
+        if !descriptor.supports(operation) {
+            return Err(AccessError::UnsupportedOperation);
+        }
         let (route, request) = match profile {
             Profile::Vehicle(TpmsTarget::JeepCompass2014Wcm | TpmsTarget::JeepGrandCherokee2005Wcm) => {
-                let bitrate = match profile {
-                    Profile::Vehicle(TpmsTarget::JeepGrandCherokee2005Wcm) => Some(83_333),
-                    _ => None, // Compass internal route remains unverified.
-                };
-                let route = Route { tx: chrysler::REFERENCE_REQUEST_ID, rx: chrysler::REFERENCE_RESPONSE_ID,
-                    addressing: Addressing::Normal, bitrate };
+                let route = descriptor.route;
                 let request = match operation {
                     Read::Identification => vec![0x1a, 0x87],
                     Read::RoadPressures => vec![0x21, 0x3b],
@@ -133,8 +132,7 @@ impl ReadPlan {
                 (route, request)
             }
             Profile::Vehicle(TpmsTarget::ToyotaChr2023 | TpmsTarget::ToyotaCorolla2022) => {
-                let route = Route { tx: toyota::REQUEST_CAN_ID, rx: toyota::RESPONSE_CAN_ID,
-                    addressing: Addressing::Extended(toyota::EXTENDED_ADDRESS), bitrate: Some(500_000) };
+                let route = descriptor.route;
                 let request = match operation {
                     Read::SensorCount => vec![0x21, 0x06],
                     Read::SensorId(slot) if (1..=5).contains(&slot) => vec![0x21, 0x0e + slot],
@@ -145,7 +143,7 @@ impl ReadPlan {
             }
             Profile::HyundaiKiaReference => {
                 // Research-only: DohyunKang/TPMS_DTC, no verified vehicle fitment.
-                let route = Route { tx: 0x7d6, rx: 0x7de, addressing: Addressing::Normal, bitrate: Some(500_000) };
+                let route = descriptor.route;
                 let request = match operation {
                     Read::Identification => vec![0x1a, 0x87],
                     Read::SensorIds => vec![0x1a, 0x8b],
