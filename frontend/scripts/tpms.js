@@ -196,7 +196,7 @@ run.addEventListener("click", async () => {
       if (trace.moduleVerified) {
         const normal = reads.filter(r => !r.operation.startsWith("Unclassified identifier "));
         const identifiers = reads.filter(r => r.operation.startsWith("Unclassified identifier "));
-        readSummary.textContent = "Diagnostic records decoded: " + normal.filter(r => r.observation != null).length + "/9; " +
+        readSummary.textContent = "Diagnostic records decoded: " + normal.filter(r => r.observation != null).length + "/10; " +
           (researchIdentifiers ? "unclassified records decoded: " + identifiers.filter(r => r.observation != null).length + "/4; " : "") +
           "normal OBD-II communication restored. Sensor identities and physical measurements remain unverified." +
           (recordChanges ? " Unchanged records do not prove stale measurements or sensor faults." : "");

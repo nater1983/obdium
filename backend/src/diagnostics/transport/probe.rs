@@ -768,6 +768,46 @@ mod live_scan_tests {
     }
 
     #[test]
+    fn live_compass_capture_replays_module_first_and_all_ten_profile_reads() {
+        let mut commands = Vec::new();
+        let trace = run_profile_scan(TpmsTarget::JeepCompass2014Wcm, false, |cmd, raw| {
+            commands.push(cmd.to_owned());
+            let reply = match cmd {
+                "ATDPN" => "6\r",
+                IDENTIFICATION_REQUEST => CAPTURED_IDENT,
+                PRESSURE_REQUEST => "500 06 61 3B 22 22 23 21 00\r",
+                "0221200000000000" => "500 07 61 20 22 4D FF 81 C2\r",
+                "0221210000000000" => "500 07 61 21 22 4A FF 81 C2\r",
+                "0221220000000000" => "500 07 61 22 23 4E FF 81 C2\r",
+                "0221230000000000" => "500 07 61 23 21 59 05 03 C0\r",
+                "0221240000000000" => "500 07 61 24 00 00 00 00 00\r",
+                "0221250000000000" => "500 04 61 25 00 00 00 00 00\r",
+                "0221260000000000" => "500 04 61 26 00 00 00 00 00\r",
+                "0221270000000000" => "500 04 61 27 00 00 00 00 00\r",
+                "0221280000000000" => "500 04 61 28 40 00 00 00 00\r",
+                "041800FF00000000" => "500 10 08 58 02 55 03 20 55\r500 21 04 E0 0E 32 05 01 30\r",
+                "0100" => "7E8 06 41 00 BE 3E B8 13\r7E9 06 41 00 98 18 00 01\r",
+                _ => "OK\r",
+            };
+            raw.extend_from_slice(reply.as_bytes());
+            Ok(())
+        });
+        let identification_index = commands.iter().position(|cmd| cmd == IDENTIFICATION_REQUEST).unwrap();
+        let pressure_index = commands.iter().position(|cmd| cmd == PRESSURE_REQUEST).unwrap();
+        assert!(identification_index < pressure_index);
+        assert_eq!(trace.module_part_number.as_deref(), Some(CAPTURED_PART));
+        assert!(trace.module_verified);
+        assert_eq!(trace.candidate_pressures_psi, Some([34, 34, 35, 33]));
+        assert_eq!(trace.pressure_agreement, [Some(true); 4]);
+        assert_eq!(trace.additional_reads.len(), 10);
+        assert_eq!(trace.additional_reads.iter().filter(|read| read.observation.is_some()).count(), 10);
+        assert!(!trace.reconnect_required, "{}", trace.outcome);
+        let dtc = trace.additional_reads.last().unwrap().observation.as_ref().unwrap();
+        let ReadResult::Faults(codes) = &dtc.result else { panic!("expected decoded fault records") };
+        assert_eq!(codes.iter().map(|code| code.code.as_str()).collect::<Vec<_>>(), ["C1503", "C1504"]);
+    }
+
+    #[test]
     fn identification_part_number_is_parsed_before_catalog_resolution() {
         let known = IdentificationObservation {
             declared_pdu_length: 22,
