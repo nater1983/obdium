@@ -48,6 +48,8 @@ pub struct TpmsSensor {
     /// Canonical pressure unit throughout OBDium.
     pub pressure_kpa: Option<f64>,
     pub temperature_c: Option<f64>,
+    /// Tentative temperature interpretation; not a validated measurement.
+    pub candidate_temperature_c: Option<i16>,
     pub battery_low: Option<bool>,
     pub pressure_loss: Option<bool>,
     pub signal_lost: Option<bool>,
@@ -90,7 +92,8 @@ impl TpmsSensor {
             position: None,
             sensor_id: observation.sensor_id,
             pressure_kpa: observation.pressure_kpa,
-            temperature_c: observation.candidate_temperature_c.map(f64::from),
+            temperature_c: None,
+            candidate_temperature_c: observation.candidate_temperature_c,
             battery_low: None,
             pressure_loss: None,
             signal_lost: None,
@@ -129,7 +132,20 @@ mod tests {
         assert_eq!(sensor.raw_status, Some(vec![0xa3]));
         assert_eq!(sensor.sensor_id, None);
         assert_eq!(sensor.temperature_c, None);
+        assert_eq!(sensor.candidate_temperature_c, None);
         assert_eq!(sensor.position, None);
         assert_eq!(sensor.battery_low, None);
+    }
+
+    #[test]
+    fn candidate_temperature_is_not_promoted_to_validated_temperature() {
+        let source = SensorObservation {
+            slot: 1,
+            candidate_temperature_c: Some(20),
+            ..Default::default()
+        };
+        let sensor = TpmsSensor::from_observation(&source, DataConfidence::Candidate);
+        assert_eq!(sensor.temperature_c, None);
+        assert_eq!(sensor.candidate_temperature_c, Some(20));
     }
 }
