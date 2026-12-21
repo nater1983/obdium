@@ -726,12 +726,12 @@ mod live_scan_tests {
         let trace = run_profile_scan(TpmsTarget::JeepCompass2014Wcm, false, |cmd, raw| {
             commands.push(cmd.to_owned());
             let reply = match cmd {
-                "ATDPN" => "6\\r",
+                "ATDPN" => "6\r",
                 IDENTIFICATION_REQUEST => CAPTURED_IDENT,
                 PRESSURE_REQUEST => "500 06 61 3B 21 22 22 21 00\\r",
                 "0100" => "7E8 06 41 00 BE 3F A8 13\\r",
                 _ if cmd.starts_with("0221") || cmd.starts_with("0418") => "NO DATA\\r",
-                _ => "OK\\r",
+                _ => "OK\r",
             };
             raw.extend_from_slice(reply.as_bytes());
             Ok(())
@@ -752,10 +752,10 @@ mod live_scan_tests {
         let trace = run_profile_scan(TpmsTarget::JeepCompass2014Wcm, false, |cmd, raw| {
             commands.push(cmd.to_owned());
             let reply = match cmd {
-                "ATDPN" => "6\\r",
+                "ATDPN" => "6\r",
                 IDENTIFICATION_REQUEST => unknown_ident.as_str(),
                 "0100" => "7E8 06 41 00 BE 3F A8 13\\r",
-                _ => "OK\\r",
+                _ => "OK\r",
             };
             raw.extend_from_slice(reply.as_bytes());
             Ok(())
