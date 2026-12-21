@@ -180,11 +180,17 @@ run.addEventListener("click", async () => {
     // measurements to a changed vehicle connection.
     const reads = trace.additionalReads ?? [];
     if (started === generation && !trace.reconnectRequired) {
-      if (trace.modulePartNumber) {
-        moduleInfo.textContent = "Module part number: " + trace.modulePartNumber +
-          (trace.modulePartNumber === "05026218AQ" ?
-            " · Base TPMS, 315 MHz, North America (manufacturer calibration reference)." : "") +
-          " Read route vehicle-tested on 2014 Compass; measurements remain candidates.";
+      if (trace.moduleVerified && trace.modulePartNumber) {
+        moduleInfo.textContent = (trace.moduleName || "TPMS module") +
+          " · Part number: " + trace.modulePartNumber +
+          " · Profile: " + (trace.profileKey || "catalog match") +
+          " · Exact captured module variant recognized; read values remain candidates.";
+      } else if (trace.identifiedPartNumber) {
+        moduleInfo.textContent = "Unrecognized TPMS module part number: " + trace.identifiedPartNumber +
+          ". No module profile was selected; manufacturer-specific reads were not run.";
+      } else if (trace.identification?.complete) {
+        moduleInfo.textContent = "Module identification response received, but no supported part number was decoded.";
+      }
         const normal = reads.filter(r => !r.operation.startsWith("Unclassified identifier "));
         const identifiers = reads.filter(r => r.operation.startsWith("Unclassified identifier "));
         readSummary.textContent = "Diagnostic records decoded: " + normal.filter(r => r.observation != null).length + "/9; " +
