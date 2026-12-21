@@ -191,6 +191,7 @@ run.addEventListener("click", async () => {
       } else if (trace.identification?.complete) {
         moduleInfo.textContent = "Module identification response received, but no supported part number was decoded.";
       }
+      if (trace.moduleVerified) {
         const normal = reads.filter(r => !r.operation.startsWith("Unclassified identifier "));
         const identifiers = reads.filter(r => r.operation.startsWith("Unclassified identifier "));
         readSummary.textContent = "Diagnostic records decoded: " + normal.filter(r => r.observation != null).length + "/9; " +
