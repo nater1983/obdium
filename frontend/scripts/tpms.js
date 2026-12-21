@@ -18,7 +18,7 @@ const identifierList = byId("tpms-identifier-list");
 const identifierSummary = byId("tpms-identifier-summary");
 function clearResults() {
   slots.replaceChildren();
-  moduleInfo.textContent = "";
+  moduleInfo.textContent = "TPMS module: not yet discovered.";
   readSummary.textContent = "";
   identifierResults.hidden = true;
   identifierResults.open = false;
@@ -214,7 +214,7 @@ run.addEventListener("click", async () => {
         }).join(" · ") : "Module returned zero fault records (reference decoding).") +
           (faultComparison ? " Previous valid read: " + faultComparison : "") +
           (codes.length ? " Status interpretation follows the Chrysler KWP2000 reference; exact module applicability remains unverified." : "");
-      } else if (faultRead) faults.textContent = "Module trouble codes: unavailable (" + (faultRead.error ?? "unvalidated response") + ")";
+      } else if (faultRead) faults.textContent = "Module fault codes: unavailable (" + (faultRead.error ?? "unvalidated response") + ")";
       trace.candidatePressuresPsi.forEach((psi, i) => {
         const tile = document.createElement("div");
         tile.className = "tpms-slot";
