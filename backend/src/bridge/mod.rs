@@ -43,11 +43,14 @@ pub fn unlisten_events(window: &Arc<WebviewWindow>) {
 /// No detailed information- use VehicleInfoExtended
 /// with the VIN struct for that instead.
 #[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
 struct VehicleInfo {
     vin: String,
     make: String,
     model: String,
     year: Option<i32>,
+    /// Computed by the backend from its cached decoded vehicle identity.
+    tpms_supported: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

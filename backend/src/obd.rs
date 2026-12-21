@@ -1120,8 +1120,9 @@ impl OBD {
     }
 
     /// Cache the decoded identity on this connection only.
-    pub fn set_tpms_vehicle(&mut self, make: &str, model: &str, year: Option<i32>) {
+    pub fn set_tpms_vehicle(&mut self, make: &str, model: &str, year: Option<i32>) -> bool {
         self.tpms_target = year.and_then(|y| crate::service::tpms::identify_target(make, model, y));
+        self.tpms_target.is_some()
     }
 
     pub fn get_protocol_number(&self) -> u8 {

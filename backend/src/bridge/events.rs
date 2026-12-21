@@ -683,14 +683,17 @@ pub fn do_send_vehicle_details(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>
 
                 obdium::explain::remember_vehicle(obdium::explain::VehicleContext::from_vin(&vin));
 
+                let year = vin.get_model_year().ok();
+                // The OBD connection already owns the decoded VIN identity;
+                // cache the TPMS candidate there and expose that decision.
+                let tpms_supported = obd.set_tpms_vehicle(&make, &model, year);
                 let v_info = VehicleInfo {
                     vin: vin.get_vin().to_string(),
                     make,
                     model,
-                    year: vin.get_model_year().ok(),
+                    year,
+                    tpms_supported,
                 };
-
-                obd.set_tpms_vehicle(&v_info.make, &v_info.model, v_info.year);
                 window.emit("vehicle-details", v_info).unwrap();
             }
             None => {

@@ -101,7 +101,9 @@ listen("vehicle-details", ({ payload }) => {
   if (!connection || connection === "DEMO MODE") return;
   const make = String(payload.make || "").trim().toLowerCase();
   const model = String(payload.model || "").trim().toLowerCase();
-  supported = make === "jeep" && model === "compass" && Number(payload.year) === 2014;
+  // Eligibility comes from the backend's existing VIN-decoded vehicle
+  // identity and OBD TPMS profile cache, not a second frontend vehicle table.
+  supported = payload.tpmsSupported === true;
   if (!supported) {
     previousFaultRecords = null;
     previousSensorRecords = null;
