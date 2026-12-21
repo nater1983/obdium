@@ -1,4 +1,4 @@
-import { faultSnapshot, compareFaults, describeReferenceDtcStatus } from "./tpms-faults.mjs";
+import { faultSlot, faultSnapshot, compareFaults, describeReferenceDtcStatus } from "./tpms-faults.mjs";
 import { decodeIdentifierRecords, summarizeIdentifiers, identifierSnapshot, compareIdentifierSnapshots } from "./tpms-identifiers.mjs";
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -207,12 +207,14 @@ run.addEventListener("click", async () => {
       const codes = currentFaults;
       const hexStatus = n => "0x" + n.toString(16).toUpperCase().padStart(2,"0");
       if (codes !== null) {
-        faults.textContent = (codes.length ? "Candidate module trouble codes: " + codes.map(f =>
-          f.code + " (raw status " + hexStatus(f.rawStatus) + "; " +
-          describeReferenceDtcStatus(trace.modulePartNumber, f.rawStatus) + ")"
-        ).join(" · ") : "Module returned zero fault records (reference decoding).") +
+        faults.textContent = (codes.length ? "Candidate module trouble codes: " + codes.map(f => {
+          const slot = faultSlot(trace.modulePartNumber, f.code);
+          const definition = slot === null ? "" : " · DTC definition: tire pressure sensor " + slot + " internal fault";
+          return f.code + definition + " (raw status " + hexStatus(f.rawStatus) + "; " +
+            describeReferenceDtcStatus(trace.modulePartNumber, f.rawStatus) + ")";
+        }).join(" · ") : "Module returned zero fault records (reference decoding).") +
           (faultComparison ? " Previous valid read: " + faultComparison : "") +
-          (codes.length ? " Chrysler reference status decoding only; sensor-slot assignment and exact module-specific meaning are unverified." : "");
+          (codes.length ? " Factory DTC definitions identify the numbered sensor; physical wheel position and raw status meaning remain unverified." : "");
       } else if (faultRead) faults.textContent = "Module fault codes: unavailable (" + (faultRead.error ?? "unvalidated response") + ")";
       trace.candidatePressuresPsi.forEach((psi, i) => {
         const tile = document.createElement("div");
