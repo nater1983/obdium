@@ -77,3 +77,59 @@ pub struct TpmsSnapshot {
     pub faults: Vec<TpmsFault>,
     pub captured_at_unix_ms: Option<u64>,
 }
+
+/// Convert a validated transport-layer observation into the shared domain
+/// model without filling in fields the module did not report.
+impl TpmsSensor {
+    pub fn from_observation(
+        observation: &super::access::SensorObservation,
+        confidence: DataConfidence,
+    ) -> Self {
+        Self {
+            slot: observation.slot,
+            position: None,
+            sensor_id: observation.sensor_id,
+            pressure_kpa: observation.pressure_kpa,
+            temperature_c: observation.candidate_temperature_c.map(f64::from),
+            battery_low: None,
+            pressure_loss: None,
+            signal_lost: None,
+            registered: None,
+            raw_pressure: observation.raw_pressure.map(u32::from),
+            raw_status: observation.raw_status.map(|value| vec![value]),
+            raw_fault_bits: observation.raw_fault_bits.map(|value| vec![value]),
+            raw_warning_bits: observation.raw_warning_bits.map(|value| vec![value]),
+            last_updated_unix_ms: None,
+            confidence,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service::tpms::access::SensorObservation;
+
+    #[test]
+    fn conversion_preserves_unknowns_and_raw_fields() {
+        let source = SensorObservation {
+            slot: 2,
+            sensor_id: None,
+            pressure_kpa: Some(234.4),
+            raw_pressure: Some(34),
+            candidate_temperature_c: None,
+            raw_status: Some(0xa3),
+            raw_fault_bits: None,
+            raw_warning_bits: None,
+        };
+        let sensor = TpmsSensor::from_observation(&source, DataConfidence::VehicleValidated);
+        assert_eq!(sensor.slot, 2);
+        assert_eq!(sensor.pressure_kpa, Some(234.4));
+        assert_eq!(sensor.raw_pressure, Some(34));
+        assert_eq!(sensor.raw_status, Some(vec![0xa3]));
+        assert_eq!(sensor.sensor_id, None);
+        assert_eq!(sensor.temperature_c, None);
+        assert_eq!(sensor.position, None);
+        assert_eq!(sensor.battery_low, None);
+    }
+}

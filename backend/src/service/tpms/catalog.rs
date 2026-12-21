@@ -23,6 +23,7 @@ pub enum OperationKind {
     SensorIds,
     SensorCount,
     TroubleCodes,
+    SensorStatus,
     CandidateIdentifier,
 }
 
@@ -50,7 +51,7 @@ impl ProfileDescriptor {
             Read::SensorCount => OperationKind::SensorCount,
             Read::TroubleCodes | Read::ActiveFaults | Read::HistoricalFaults => OperationKind::TroubleCodes,
             Read::CandidateIdentifier(_) => OperationKind::CandidateIdentifier,
-            Read::SensorStatus => return false,
+            Read::SensorStatus => OperationKind::SensorStatus,
         };
         self.operations.contains(&kind)
     }
@@ -82,6 +83,7 @@ const TOYOTA_OPS: &[OperationKind] = &[
 const HYUNDAI_REFERENCE_OPS: &[OperationKind] = &[
     OperationKind::Identification,
     OperationKind::SensorIds,
+    OperationKind::SensorStatus,
     OperationKind::TroubleCodes,
 ];
 
