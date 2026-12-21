@@ -33,6 +33,12 @@ pub struct ProbeTrace {
     pub identification: Option<IdentificationObservation>,
     pub observation: Option<Observation>,
     pub module_part_number: Option<String>,
+    /// Part number parsed from the complete identification reply, even if unknown.
+    pub identified_part_number: Option<String>,
+    /// Metadata selected by an exact catalog match.
+    pub module_name: Option<String>,
+    pub profile_key: Option<String>,
+    pub module_verified: bool,
     pub additional_reads: Vec<AdditionalRead>,
     /// Agreement of raw pressure bytes, not verification of PSI or wheel position.
     pub pressure_agreement: [Option<bool>; 4],
@@ -171,7 +177,7 @@ fn run_probe<F>(kind: ProbeKind, mut exchange: F) -> ProbeTrace
 where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
     let mut trace = ProbeTrace {
         entries: Vec::new(), outcome: String::new(), protocol: None,
-        candidate_pressures_psi: None, identification: None, observation: None, module_part_number: None, additional_reads: Vec::new(), pressure_agreement: [None; 4], decode_error: None,
+        candidate_pressures_psi: None, identification: None, observation: None, module_part_number: None, identified_part_number: None, module_name: None, profile_key: None, module_verified: false, additional_reads: Vec::new(), pressure_agreement: [None; 4], decode_error: None,
         probe: kind.name(), reconnect_required: true,
     };
     let result = (|| {
@@ -305,6 +311,17 @@ where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
 // This identifies the observed variant, not every WCM or its sensor layout.
 const CAPTURED_PART: &str = "05026218AQ";
 
+fn identification_part_number(ident: &IdentificationObservation) -> Option<String> {
+    if !ident.complete || ident.declared_pdu_length != 22 { return None; }
+    let bytes: Vec<u8> = ident.captured_pdu_hex.split_whitespace()
+        .map(|byte| u8::from_str_radix(byte, 16).ok())
+        .collect::<Option<Vec<_>>>()?;
+    if bytes.len() != 22 || bytes.get(..2)? != [0x5a, 0x87] { return None; }
+    let value = std::str::from_utf8(bytes.get(12..22)?).ok()?;
+    if !value.bytes().all(|byte| byte.is_ascii_alphanumeric()) { return None; }
+    Some(value.to_owned())
+}
+
 fn matches_captured_module(ident: &IdentificationObservation) -> bool {
     ident.complete && ident.declared_pdu_length == 22
         && ident.captured_pdu_hex.starts_with("5A 87 ")
@@ -385,7 +402,7 @@ fn run_live_scan<F>(research_identifiers: bool, mut exchange: F) -> ProbeTrace
 where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
     let mut trace = ProbeTrace {
         entries: Vec::new(), outcome: String::new(), protocol: None,
-        candidate_pressures_psi: None, identification: None, observation: None, module_part_number: None, additional_reads: Vec::new(), pressure_agreement: [None; 4],
+        candidate_pressures_psi: None, identification: None, observation: None, module_part_number: None, identified_part_number: None, module_name: None, profile_key: None, module_verified: false, additional_reads: Vec::new(), pressure_agreement: [None; 4],
         decode_error: None, probe: "Live TPMS scan", reconnect_required: false,
     };
     // Use the negotiated protocol, including A6. No ATI or adapter reset.
@@ -435,8 +452,23 @@ where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
         for command in IDENTIFICATION_FLOW { expect_ok(&mut trace, &mut exchange, command)?; }
         let ident = query(&mut trace, &mut exchange, IDENTIFICATION_REQUEST)?;
         trace.identification = observe_identification(&ident);
-        if trace.identification.as_ref().is_some_and(matches_captured_module) {
-            trace.module_part_number = Some(CAPTURED_PART.into());
+        if let Some(ident) = trace.identification.as_ref().filter(|ident| ident.complete) {
+            if let Some(part_number) = identification_part_number(ident) {
+                trace.identified_part_number = Some(part_number.clone());
+                if let Some(profile) = crate::service::tpms::catalog::identify_by_part_number(&part_number) {
+                    let descriptor = crate::service::tpms::catalog::descriptor(profile);
+                    // The exact captured Compass variant is the only live decoder today.
+                    if profile == Profile::Vehicle(TpmsTarget::JeepCompass2014Wcm)
+                        && matches_captured_module(ident) {
+                        trace.module_part_number = Some(part_number);
+                        trace.module_name = Some(descriptor.module_name.to_owned());
+                        trace.profile_key = Some(descriptor.key.to_owned());
+                        trace.module_verified = true;
+                    }
+                }
+            }
+        }
+        if trace.module_verified {
             // Preserve the working pressure scan. Additional commands are
             // reference reads, not verified interpretations on this vehicle.
             for slot in 1..=4 {
@@ -613,6 +645,10 @@ mod live_scan_tests {
     fn compass_vehicle_capture_decodes_all_nine_reads() {
         let trace = replay_live_capture(false);
         assert_eq!(trace.module_part_number.as_deref(), Some(CAPTURED_PART));
+        assert_eq!(trace.identified_part_number.as_deref(), Some(CAPTURED_PART));
+        assert_eq!(trace.module_name.as_deref(), Some("Wireless Control Module (WCM)"));
+        assert_eq!(trace.profile_key.as_deref(), Some("jeep-compass-2014-wcm"));
+        assert!(trace.module_verified);
         assert_eq!(trace.candidate_pressures_psi, Some([34, 34, 35, 33]));
         assert_eq!(trace.pressure_agreement, [Some(true); 4]);
         assert_eq!(trace.additional_reads.len(), 9);
@@ -720,6 +756,10 @@ mod live_scan_tests {
         assert!(replies.next().is_none(), "capture ended early");
         assert!(!trace.reconnect_required, "{}", trace.outcome);
         assert_eq!(trace.module_part_number.as_deref(), Some(CAPTURED_PART));
+        assert_eq!(trace.identified_part_number.as_deref(), Some(CAPTURED_PART));
+        assert_eq!(trace.module_name.as_deref(), Some("Wireless Control Module (WCM)"));
+        assert_eq!(trace.profile_key.as_deref(), Some("jeep-compass-2014-wcm"));
+        assert!(trace.module_verified);
         assert_eq!(trace.candidate_pressures_psi, Some([34, 34, 35, 33]));
         assert_eq!(trace.pressure_agreement, [Some(true); 4]);
         assert_eq!(trace.additional_reads.len(), 13);
@@ -777,6 +817,10 @@ mod live_scan_tests {
         assert!(replies.next().is_none(), "capture ended early");
         assert!(!trace.reconnect_required, "{}", trace.outcome);
         assert_eq!(trace.module_part_number.as_deref(), Some(CAPTURED_PART));
+        assert_eq!(trace.identified_part_number.as_deref(), Some(CAPTURED_PART));
+        assert_eq!(trace.module_name.as_deref(), Some("Wireless Control Module (WCM)"));
+        assert_eq!(trace.profile_key.as_deref(), Some("jeep-compass-2014-wcm"));
+        assert!(trace.module_verified);
         assert_eq!(trace.candidate_pressures_psi, Some([34, 33, 34, 33]));
         assert_eq!(trace.pressure_agreement, [Some(true); 4]);
         assert_eq!(trace.additional_reads.len(), 13);
@@ -843,6 +887,10 @@ mod live_scan_tests {
         assert!(replies.next().is_none());
         assert!(!trace.reconnect_required, "{}", trace.outcome);
         assert_eq!(trace.module_part_number.as_deref(), Some(CAPTURED_PART));
+        assert_eq!(trace.identified_part_number.as_deref(), Some(CAPTURED_PART));
+        assert_eq!(trace.module_name.as_deref(), Some("Wireless Control Module (WCM)"));
+        assert_eq!(trace.profile_key.as_deref(), Some("jeep-compass-2014-wcm"));
+        assert!(trace.module_verified);
         assert_eq!(trace.candidate_pressures_psi, Some([34, 34, 36, 33]));
         assert_eq!(trace.pressure_agreement, [Some(true); 4]);
         assert_eq!(trace.additional_reads.len(), 13);
@@ -904,6 +952,10 @@ mod live_scan_tests {
             }.as_bytes()); Ok(())
         });
         assert_eq!(trace.module_part_number.as_deref(), Some(CAPTURED_PART));
+        assert_eq!(trace.identified_part_number.as_deref(), Some(CAPTURED_PART));
+        assert_eq!(trace.module_name.as_deref(), Some("Wireless Control Module (WCM)"));
+        assert_eq!(trace.profile_key.as_deref(), Some("jeep-compass-2014-wcm"));
+        assert!(trace.module_verified);
         assert_eq!(trace.additional_reads.len(), 9);
         assert_eq!(trace.additional_reads.iter().filter(|r| r.observation.is_some()).count(), 3);
         assert!(!trace.reconnect_required, "{}", trace.outcome);
