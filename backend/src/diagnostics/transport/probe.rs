@@ -330,11 +330,11 @@ fn matches_captured_module(ident: &IdentificationObservation) -> bool {
             .eq(["30", "35", "30", "32", "36", "32", "31", "38", "41", "51"])
 }
 
-fn additional_read<F>(trace: &mut ProbeTrace, exchange: &mut F, operation: Read, name: String)
+fn additional_read<F>(trace: &mut ProbeTrace, exchange: &mut F, profile: Profile, operation: Read, name: String)
     -> Result<(), TransportError>
 where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
     use crate::service::tpms::{access::AccessError, protocol::ProtocolError};
-    let plan = ReadPlan::new(Profile::Vehicle(TpmsTarget::JeepCompass2014Wcm), operation)
+    let plan = ReadPlan::new(profile, operation)
         .map_err(|_| TransportError::InvalidConfiguration)?;
     let command = plan.request_frame().iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join("");
     let mut read = AdditionalRead { operation: name, observation: None, error: None };
@@ -472,15 +472,15 @@ where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
             // Preserve the working pressure scan. Additional commands are
             // reference reads, not verified interpretations on this vehicle.
             for slot in 1..=4 {
-                additional_read(&mut trace, &mut exchange, Read::Sensor(slot), format!("Sensor slot {slot}"))?;
-                additional_read(&mut trace, &mut exchange, Read::SensorDiagnostic(slot), format!("Slot {slot} diagnostics"))?;
+                additional_read(&mut trace, &mut exchange, Profile::Vehicle(TpmsTarget::JeepCompass2014Wcm), Read::Sensor(slot), format!("Sensor slot {slot}"))?;
+                additional_read(&mut trace, &mut exchange, Profile::Vehicle(TpmsTarget::JeepCompass2014Wcm), Read::SensorDiagnostic(slot), format!("Slot {slot} diagnostics"))?;
             }
-            additional_read(&mut trace, &mut exchange, Read::TroubleCodes, "Module trouble codes".into())?;
+            additional_read(&mut trace, &mut exchange, Profile::Vehicle(TpmsTarget::JeepCompass2014Wcm), Read::TroubleCodes, "Module trouble codes".into())?;
             if research_identifiers {
                 // Related WCM reference, semantics unresolved (possibly not TPMS).
                 // No security access, retries or ID registration.
                 for slot in 1..=4 {
-                    additional_read(&mut trace, &mut exchange, Read::CandidateIdentifier(slot),
+                    additional_read(&mut trace, &mut exchange, Profile::Vehicle(TpmsTarget::JeepCompass2014Wcm), Read::CandidateIdentifier(slot),
                         format!("Unclassified identifier 0x{:02X}", 0x2f + slot))?;
                 }
             }
@@ -523,10 +523,174 @@ where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
     trace
 }
 
-pub(crate) fn scan_port(port: &mut dyn SerialPort, research_identifiers: bool) -> Result<ProbeTrace, TransportError> {
+
+/// Reassemble an identification response using the selected vehicle profile's
+/// route. The parser retains the raw payload; only the catalog may identify it.
+fn observe_profile_identification(response: &str, request: &str, route: crate::service::tpms::access::Route) -> Option<IdentificationObservation> {
+    let frames = parse_frames(response, request).ok()?;
+    let frame_refs: Vec<_> = frames.iter().map(|f| (f.sender, f.data.as_slice())).collect();
+    let assembly = reassemble(&frame_refs, route.rx, route.addressing, IDENTIFICATION_MAX_PDU).ok()?;
+    if !assembly.payload.starts_with(&[0x5a, 0x87]) || assembly.payload.len() <= 2 { return None; }
+    Some(IdentificationObservation {
+        declared_pdu_length: assembly.declared_length,
+        captured_pdu_hex: assembly.payload.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "),
+        complete: assembly.is_complete(),
+        frame_count: frames.len(),
+    })
+}
+
+/// Profile-driven live scan: identify the module before issuing any
+/// profile-specific TPMS data requests.
+fn run_profile_scan<F>(vehicle_target: TpmsTarget, research_identifiers: bool, mut exchange: F) -> ProbeTrace
+where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
+    use crate::service::tpms::catalog::Evidence;
+    let mut trace = ProbeTrace {
+        entries: Vec::new(), outcome: String::new(), protocol: None,
+        candidate_pressures_psi: None, identification: None, observation: None,
+        module_part_number: None, identified_part_number: None, module_name: None,
+        profile_key: None, module_verified: false, additional_reads: Vec::new(),
+        pressure_agreement: [None; 4], decode_error: None,
+        probe: "Live TPMS scan", reconnect_required: false,
+    };
+    let vehicle_profile = Profile::Vehicle(vehicle_target);
+    let vehicle_descriptor = crate::service::tpms::catalog::descriptor(vehicle_profile);
+    if vehicle_descriptor.evidence != Evidence::VehicleCapture {
+        trace.outcome = "This vehicle profile has no validated live module-discovery route. No diagnostic request sent.".into();
+        return trace;
+    }
+    let identification_plan = match ReadPlan::new(vehicle_profile, Read::Identification) {
+        Ok(plan) => plan,
+        Err(_) => {
+            trace.outcome = "The vehicle profile does not define module identification.".into();
+            return trace;
+        }
+    };
+    let route = identification_plan.route();
+    let request = identification_plan.request_frame().iter()
+        .map(|byte| format!("{byte:02X}")).collect::<String>();
+    let tx_header = format!("ATSH{:03X}", route.tx);
+    let rx_filter = format!("ATCRA{:03X}", route.rx);
+    let flow_header = format!("ATFCSH{:03X}", route.tx);
+
+    let (protocol, automatic) = match query(&mut trace, &mut exchange, "ATDPN")
+        .and_then(|reply| parse_protocol(&reply)) {
+        Ok(value) => value,
+        Err(error) => {
+            trace.reconnect_required = true;
+            trace.outcome = format!("Adapter protocol query failed: {error:?}");
+            return trace;
+        }
+    };
+    trace.protocol = Some(protocol);
+    if protocol != 6 || route.bitrate != Some(500_000) {
+        trace.outcome = "The selected module route requires fixed CAN protocol 6 at 500 kbps. No TPMS request sent.".into();
+        return trace;
+    }
+
+    let result = (|| {
+        if automatic { expect_ok(&mut trace, &mut exchange, "ATTP6")?; }
+        fixed_can(&query(&mut trace, &mut exchange, "ATDPN")?)?;
+        for command in ["ATE0", "ATL0", "ATH1", "ATS1", "ATD0", "ATCEA", "ATR1",
+            "ATCAF0", "ATCFC0", "ATAT0", "ATST64"] {
+            expect_ok(&mut trace, &mut exchange, command)?;
+        }
+        expect_ok(&mut trace, &mut exchange, &tx_header)?;
+        expect_ok(&mut trace, &mut exchange, &rx_filter)?;
+
+        // Stage one: ask the vehicle-selected module route who answered.
+        for command in ["ATAL", flow_header.as_str(), "ATFCSD300005", "ATFCSM1", "ATCFC1"] {
+            expect_ok(&mut trace, &mut exchange, command)?;
+        }
+        let identification = query(&mut trace, &mut exchange, &request)?;
+        trace.identification = observe_profile_identification(&identification, &request, route);
+        let ident = trace.identification.as_ref().filter(|value| value.complete)
+            .ok_or(TransportError::UnexpectedReply)?;
+        let part_number = identification_part_number(ident)
+            .ok_or(TransportError::UnexpectedReply)?;
+        trace.identified_part_number = Some(part_number.clone());
+
+        // Stage two: resolve the actual responding module, not merely the VIN.
+        let module_profile = crate::service::tpms::catalog::identify_by_part_number(&part_number)
+            .ok_or(TransportError::InvalidConfiguration)?;
+        let module_descriptor = crate::service::tpms::catalog::descriptor(module_profile);
+        if module_descriptor.evidence != Evidence::VehicleCapture
+            || module_profile != vehicle_profile
+            || !module_descriptor.identifies_part_number(&part_number) {
+            return Err(TransportError::InvalidConfiguration);
+        }
+        trace.module_part_number = Some(part_number);
+        trace.module_name = Some(module_descriptor.module_name.to_owned());
+        trace.profile_key = Some(module_descriptor.key.to_owned());
+        trace.module_verified = true;
+
+        // Stage three: only now may profile-specific data requests be sent.
+        let pressure_plan = ReadPlan::new(module_profile, Read::RoadPressures)
+            .map_err(|_| TransportError::InvalidConfiguration)?;
+        let pressure_request = pressure_plan.request_frame().iter()
+            .map(|byte| format!("{byte:02X}")).collect::<String>();
+        let pressure = query(&mut trace, &mut exchange, &pressure_request)?;
+        match parse_frames(&pressure, &pressure_request) {
+            Ok(frames) => {
+                let refs: Vec<_> = frames.iter().map(|frame| (frame.sender, frame.data.as_slice())).collect();
+                match pressure_plan.decode(&refs) {
+                    Ok(observation) => {
+                        if module_profile == Profile::Vehicle(TpmsTarget::JeepCompass2014Wcm) {
+                            trace.candidate_pressures_psi = candidate_pressures(&pressure);
+                        }
+                        trace.observation = Some(observation);
+                    }
+                    Err(error) => trace.decode_error = Some(format!("{error:?}")),
+                }
+            }
+            Err(error) => trace.decode_error = Some(format!("{error:?}")),
+        }
+        if trace.observation.is_none()
+            && reply_line(&pressure, &pressure_request).ok() != Some("NO DATA") {
+            return Err(TransportError::UnexpectedReply);
+        }
+
+        if module_profile == Profile::Vehicle(TpmsTarget::JeepCompass2014Wcm) {
+            for slot in 1..=4 {
+                additional_read(&mut trace, &mut exchange, module_profile, Read::Sensor(slot), format!("Sensor slot {slot}"))?;
+                additional_read(&mut trace, &mut exchange, module_profile, Read::SensorDiagnostic(slot), format!("Slot {slot} diagnostics"))?;
+            }
+            additional_read(&mut trace, &mut exchange, module_profile, Read::TroubleCodes, "Module trouble codes".into())?;
+            if research_identifiers {
+                for slot in 1..=4 {
+                    additional_read(&mut trace, &mut exchange, module_profile, Read::CandidateIdentifier(slot),
+                        format!("Unclassified identifier 0x{:02X}", 0x2f + slot))?;
+                }
+            }
+        }
+        Ok(())
+    })();
+
+    compare_pressure_records(&mut trace);
+    trace.outcome = match result {
+        Ok(()) if trace.module_verified => "TPMS module identified and matched to its profile. Supported reads completed.".into(),
+        Ok(()) => "Module identification completed, but no supported module profile matched.".into(),
+        Err(error) if trace.module_verified => format!("Module verified; a profile-supported read stopped: {error:?}."),
+        Err(error) => format!("Module discovery stopped: {error:?}. No profile-specific TPMS reads were issued."),
+    };
+    if trace.entries.last().is_some_and(|entry| entry.complete) {
+        match restore_dashboard(&mut trace, &mut exchange, automatic) {
+            Ok(()) => trace.outcome.push_str(" Normal OBD-II communication restored."),
+            Err(error) => {
+                trace.reconnect_required = true;
+                trace.outcome.push_str(&format!(" Restoration failed: {error:?}; reconnect required."));
+            }
+        }
+    } else {
+        trace.reconnect_required = true;
+        trace.outcome.push_str(" Serial stream unsynchronized; reconnect required.");
+    }
+    trace
+}
+
+pub(crate) fn scan_port(port: &mut dyn SerialPort, vehicle_target: TpmsTarget, research_identifiers: bool) -> Result<ProbeTrace, TransportError> {
     let timeout = port.timeout();
     port.set_timeout(SERIAL_TIMEOUT).map_err(super::io_error)?;
-    let mut trace = run_live_scan(research_identifiers, |command, response| {
+    let mut trace = run_profile_scan(vehicle_target, research_identifiers, |command, response| {
         let mut bytes = command.as_bytes().to_vec();
         bytes.push(b'\r');
         exchange_capture(port, &bytes, response)
