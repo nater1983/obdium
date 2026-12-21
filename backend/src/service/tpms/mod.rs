@@ -2,6 +2,8 @@
 //! Offline profiles and codecs do not generate diagnostic traffic.
 
 pub mod access;
+pub mod catalog;
+pub mod model;
 pub mod manufacturers;
 mod profiles;
 pub mod protocol;
