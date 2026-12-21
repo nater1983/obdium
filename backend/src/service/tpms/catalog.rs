@@ -87,6 +87,20 @@ const HYUNDAI_REFERENCE_OPS: &[OperationKind] = &[
     OperationKind::TroubleCodes,
 ];
 
+/// Resolve a profile from an exact captured module part number.
+/// Unknown or ambiguous part numbers intentionally produce no match.
+pub fn identify_by_part_number(value: &str) -> Option<Profile> {
+    [
+        Profile::Vehicle(TpmsTarget::JeepCompass2014Wcm),
+        Profile::Vehicle(TpmsTarget::JeepGrandCherokee2005Wcm),
+        Profile::Vehicle(TpmsTarget::ToyotaChr2023),
+        Profile::Vehicle(TpmsTarget::ToyotaCorolla2022),
+        Profile::HyundaiKiaReference,
+    ]
+    .into_iter()
+    .find(|profile| descriptor(*profile).identifies_part_number(value))
+}
+
 pub fn descriptor(profile: Profile) -> ProfileDescriptor {
     match profile {
         Profile::Vehicle(TpmsTarget::JeepCompass2014Wcm) => ProfileDescriptor {
@@ -161,6 +175,16 @@ mod tests {
         assert!(!d.identifies_part_number("UNKNOWN"));
         assert!(d.supports(Read::RoadPressures));
         assert!(!d.supports(Read::SensorIds));
+    }
+
+    #[test]
+    fn module_part_number_selects_only_an_exact_known_profile() {
+        assert_eq!(
+            identify_by_part_number("05026218AQ"),
+            Some(Profile::Vehicle(TpmsTarget::JeepCompass2014Wcm))
+        );
+        assert_eq!(identify_by_part_number("05026218A"), None);
+        assert_eq!(identify_by_part_number("UNKNOWN"), None);
     }
 
     #[test]
