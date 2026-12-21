@@ -802,9 +802,50 @@ mod live_scan_tests {
         assert_eq!(trace.additional_reads.len(), 10);
         assert_eq!(trace.additional_reads.iter().filter(|read| read.observation.is_some()).count(), 10);
         assert!(!trace.reconnect_required, "{}", trace.outcome);
-        let dtc = trace.additional_reads.last().unwrap().observation.as_ref().unwrap();
+
+        // The five individual records are separate from the four diagnostic
+        // records. Preserve raw replies and keep every interpretation marked
+        // unverified, including the additional fifth module slot.
+        let expected_sensors = [
+            (0x20, 34, 27, 0x81),
+            (0x21, 34, 24, 0x81),
+            (0x22, 35, 28, 0x81),
+            (0x23, 33, 39, 0x03),
+        ];
+        for (index, &(identifier, pressure, temperature, status)) in expected_sensors.iter().enumerate() {
+            let observation = trace.additional_reads[index].observation.as_ref().unwrap();
+            assert!(!observation.verified);
+            assert_eq!(observation.raw_pdu, vec![0x61, identifier, pressure, [0x4d, 0x4a, 0x4e, 0x59][index], [0xff, 0xff, 0xff, 0x05][index], status, [0xc2, 0xc2, 0xc2, 0xc0][index]]);
+            let ReadResult::Sensors(sensors) = &observation.result else { panic!("expected sensor record") };
+            assert_eq!(sensors.len(), 1);
+            assert_eq!(sensors[0].slot, index as u8 + 1);
+            assert_eq!(sensors[0].raw_pressure, Some(pressure));
+            assert_eq!(sensors[0].candidate_temperature_c, Some(temperature));
+            assert_eq!(sensors[0].raw_status, Some(status));
+            assert_eq!(sensors[0].sensor_id, None);
+        }
+
+        let fifth = trace.additional_reads[4].observation.as_ref().unwrap();
+        assert!(!fifth.verified);
+        assert_eq!(fifth.raw_pdu, vec![0x61, 0x24, 0, 0, 0, 0, 0]);
+        let ReadResult::Sensors(fifth_sensor) = &fifth.result else { panic!("expected fifth raw sensor record") };
+        assert_eq!(fifth_sensor.len(), 1);
+        assert_eq!(fifth_sensor[0].slot, 5);
+        assert_eq!(fifth_sensor[0].raw_pressure, Some(0));
+        assert_eq!(fifth_sensor[0].sensor_id, None);
+
+        for index in 0..4 {
+            let diagnostic = trace.additional_reads[5 + index].observation.as_ref().unwrap();
+            assert!(!diagnostic.verified);
+            assert_eq!(diagnostic.raw_pdu, vec![0x61, 0x25 + index as u8, if index == 3 { 0x40 } else { 0 }, 0]);
+        }
+
+        let dtc = trace.additional_reads[9].observation.as_ref().unwrap();
+        assert!(!dtc.verified);
+        assert_eq!(dtc.raw_pdu, vec![0x58, 2, 0x55, 3, 0x20, 0x55, 4, 0xe0]);
         let ReadResult::Faults(codes) = &dtc.result else { panic!("expected decoded fault records") };
-        assert_eq!(codes.iter().map(|code| code.code.as_str()).collect::<Vec<_>>(), ["C1503", "C1504"]);
+        assert_eq!(codes.iter().map(|code| (code.code.as_str(), code.raw_status)).collect::<Vec<_>>(),
+            [("C1503", 0x20), ("C1504", 0xe0)]);
     }
 
     #[test]
