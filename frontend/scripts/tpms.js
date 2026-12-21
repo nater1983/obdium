@@ -250,18 +250,18 @@ run.addEventListener("click", async () => {
         slots.append(tile);
       });
 
-      // The WCM returned a fifth sensor-record slot in the live capture.
-      // Its wheel assignment and zero-valued fields are not established, so
-      // expose the raw candidate without presenting it as a tire reading.
+      // The module replied to request 21 24, but the 2014 Compass service
+      // information documents four road-tire sensors and excludes the spare.
+      // Keep this response visible without treating it as a fifth tire slot.
       const extraRead = reads.find(r => r.operation === "Sensor slot 5");
       if (extraRead?.observation) {
         const extraSample = extraRead.observation.result?.data?.[0];
         const extraTile = document.createElement("div");
         extraTile.className = "tpms-slot";
         const extraTitle = document.createElement("h3");
-        extraTitle.textContent = "Additional module slot 5";
+        extraTitle.textContent = "Unassigned module response (21 24)";
         const extraNote = document.createElement("p");
-        extraNote.textContent = "Returned by the module; wheel position and sensor presence are unknown.";
+        extraNote.textContent = "The module replied, but this is not documented as a fifth road-tire sensor or spare. Assignment and field meanings are unknown.";
         const raw = document.createElement("p");
         const bytes = extraRead.observation.rawPdu;
         raw.textContent = "Raw response: " + (Array.isArray(bytes) ?
