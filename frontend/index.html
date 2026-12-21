@@ -658,14 +658,14 @@
         <div class="screen-label">TPMS SERVICE</div>
         <div class="tpms-scroll">
           <section class="tpms-panel">
-            <h2>Live tire pressures</h2>
+            <h2>TPMS module diagnostics</h2>
             <p id="tpms-connection">Not connected</p>
             <p id="tpms-vehicle">Waiting for vehicle identification</p>
             <p class="tpms-muted">Read-only TPMS diagnostics. No registration or clearing.</p>
             <label class="tpms-probe-confirm"><input type="checkbox" id="tpms-probe-confirm" />
               Vehicle parked, ignition on, engine off.</label>
             <label class="tpms-probe-confirm"><input type="checkbox" id="tpms-research-identifiers" disabled />
-              Optional research: read four unclassified WCM identifier records (not confirmed TPMS IDs).</label>
+              Optional research: read profile-defined unclassified module records (not confirmed sensor IDs).</label>
             <div class="button-row tpms-actions">
               <button id="tpms-probe-run" class="btn" disabled>SCAN TPMS</button>
               <button id="tpms-probe-copy" class="btn" disabled>COPY TRACE</button>
@@ -674,11 +674,11 @@
             <div id="tpms-slots" class="tpms-slots"></div>
             <p id="tpms-module"></p>
             <p id="tpms-read-summary"></p>
-            <p id="tpms-faults">Module trouble codes: not read.</p>
+            <p id="tpms-faults">Module fault codes: not read.</p>
             <p class="tpms-muted">Candidate readings are not verified tire measurements or mapped wheel positions. Check actual pressure with a gauge.</p>
             <details id="tpms-identifier-results" hidden>
-              <summary>Candidate TPMS identifiers (unverified WCM records)</summary>
-              <p class="tpms-muted">These four-byte records are potential TPMS IDs, not confirmed sensor IDs or wheel assignments. Decimal values interpret the received bytes as an unsigned big-endian integer; actual ID byte order is unverified. No verified manufacturer or model field is available. Keep identifiers and the full transcript private.</p>
+              <summary>Unclassified module records</summary>
+              <p class="tpms-muted">These records are unclassified module data, not confirmed TPMS sensor IDs or wheel assignments. Decimal values interpret the received bytes as an unsigned big-endian integer; actual ID byte order is unverified. No verified manufacturer or model field is available. Keep identifiers and the full transcript private.</p>
               <p id="tpms-identifier-summary"></p>
               <ul id="tpms-identifier-list"></ul>
             </details>

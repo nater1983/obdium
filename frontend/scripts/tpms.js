@@ -24,7 +24,7 @@ function clearResults() {
   identifierResults.open = false;
   identifierList.replaceChildren();
   identifierSummary.textContent = "";
-  faults.textContent = "Module trouble codes: not read.";
+  faults.textContent = "Module fault codes: not read.";
 }
 let connection = null;
 let supported = false;
@@ -213,7 +213,7 @@ run.addEventListener("click", async () => {
             " (raw status " + hexStatus(f.rawStatus) + "; " + describeReferenceDtcStatus(trace.modulePartNumber, f.rawStatus) + ")";
         }).join(" · ") : "Module returned zero fault records (reference decoding).") +
           (faultComparison ? " Previous valid read: " + faultComparison : "") +
-          (codes.length ? " Status interpretation follows the Chrysler KWP2000 reference; exact WCM applicability remains unverified." : "");
+          (codes.length ? " Status interpretation follows the Chrysler KWP2000 reference; exact module applicability remains unverified." : "");
       } else if (faultRead) faults.textContent = "Module trouble codes: unavailable (" + (faultRead.error ?? "unvalidated response") + ")";
       trace.candidatePressuresPsi.forEach((psi, i) => {
         const tile = document.createElement("div");
@@ -249,10 +249,10 @@ run.addEventListener("click", async () => {
         const reported = codes?.filter(f => faultSlot(trace.modulePartNumber, f.code) === i + 1) ?? [];
         if (reported.length) {
           const faultNote = document.createElement("p");
-          faultNote.textContent = "WCM-reported sensor fault: " + reported.map(f =>
+          faultNote.textContent = "Module-reported sensor fault: " + reported.map(f =>
             f.code + " (raw status " + hexStatus(f.rawStatus) + "; " +
             describeReferenceDtcStatus(trace.modulePartNumber, f.rawStatus) + ")").join(", ") +
-            ". Reference interpretation; exact WCM applicability and wheel location unverified.";
+            ". Reference interpretation; exact module applicability and wheel location unverified.";
           tile.append(faultNote);
         }
         slots.append(tile);
