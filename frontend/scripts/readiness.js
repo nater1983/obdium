@@ -15,6 +15,9 @@ const emptyMessage = document.getElementById("readiness-empty");
 const refreshButton = document.getElementById("readiness-test-refresh");
 const exportButton = document.getElementById("readiness-test-export");
 
+const DEFAULT_EMPTY_MESSAGE =
+  "CONNECT TO A VEHICLE TO SEE WHICH OF ITS EMISSIONS SELF-TESTS HAVE FINISHED RUNNING.";
+
 // Tests as last reported: { name, available, complete }
 let tests = [];
 
@@ -64,6 +67,8 @@ function render() {
   exportButton.disabled = tests.length === 0;
   emptyMessage.style.display = tests.length === 0 ? "" : "none";
   progress.style.display = supported.length === 0 ? "none" : "";
+  progressFill.style.width =
+    supported.length === 0 ? "0%" : `${(ready / supported.length) * 100}%`;
 
   if (tests.length === 0) {
     summary.textContent = "VIEW STATUS OF INSPECTION/MAINTENANCE TESTS";
@@ -75,11 +80,18 @@ function render() {
     return;
   }
 
-  progressFill.style.width = `${(ready / supported.length) * 100}%`;
   summary.textContent =
     waiting === 0
       ? `ALL ${supported.length} SUPPORTED MONITORS ARE READY`
       : `${ready} OF ${supported.length} SUPPORTED MONITORS ARE READY | ${waiting} STILL NEED${waiting === 1 ? "S" : ""} TO RUN`;
+}
+
+// Restore the screen to its initial state when the adapter disconnects.
+// This also removes the in-memory results so they cannot be exported later.
+function clearReadinessTests() {
+  tests = [];
+  emptyMessage.textContent = DEFAULT_EMPTY_MESSAGE;
+  render();
 }
 
 // The header's search box filters the monitors by name.
@@ -96,7 +108,18 @@ registerSearch("readiness-tests", {
   },
 });
 
+listen("connection-status", (event) => {
+  if (!event.payload?.connected) clearReadinessTests();
+});
+
 listen("update-readiness-tests", (event) => {
+  // A response can arrive after the disconnect event. Never let it restore
+  // results while no vehicle is connected.
+  if (!window.connected) {
+    clearReadinessTests();
+    return;
+  }
+
   // The backend sends placeholders named "Unknown" when the vehicle gave
   // no answer; those are not tests.
   tests = (event.payload ?? []).filter((test) => test.name && test.name !== "Unknown");
@@ -107,7 +130,7 @@ listen("update-readiness-tests", (event) => {
 
 refreshButton.addEventListener("click", () => {
   if (!window.connected) {
-    emptyMessage.textContent = "CONNECT TO A VEHICLE FIRST, THEN REFRESH.";
+    clearReadinessTests();
     return;
   }
   emit("get-readiness-tests");
