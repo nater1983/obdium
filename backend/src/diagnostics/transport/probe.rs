@@ -33,6 +33,8 @@ pub struct ProbeTrace {
     pub identification: Option<IdentificationObservation>,
     pub observation: Option<Observation>,
     pub module_part_number: Option<String>,
+    /// Part number parsed from the complete identification reply, even if unknown.
+    pub identified_part_number: Option<String>,
     /// Catalog-selected metadata; absent until an exact part-number match.
     pub module_name: Option<String>,
     pub profile_key: Option<String>,
@@ -175,7 +177,7 @@ fn run_probe<F>(kind: ProbeKind, mut exchange: F) -> ProbeTrace
 where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
     let mut trace = ProbeTrace {
         entries: Vec::new(), outcome: String::new(), protocol: None,
-        candidate_pressures_psi: None, identification: None, observation: None, module_part_number: None, module_name: None, profile_key: None, module_verified: false, additional_reads: Vec::new(), pressure_agreement: [None; 4], decode_error: None,
+        candidate_pressures_psi: None, identification: None, observation: None, module_part_number: None, identified_part_number: None, module_name: None, profile_key: None, module_verified: false, additional_reads: Vec::new(), pressure_agreement: [None; 4], decode_error: None,
         probe: kind.name(), reconnect_required: true,
     };
     let result = (|| {
@@ -400,7 +402,7 @@ fn run_live_scan<F>(research_identifiers: bool, mut exchange: F) -> ProbeTrace
 where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
     let mut trace = ProbeTrace {
         entries: Vec::new(), outcome: String::new(), protocol: None,
-        candidate_pressures_psi: None, identification: None, observation: None, module_part_number: None, module_name: None, profile_key: None, module_verified: false, additional_reads: Vec::new(), pressure_agreement: [None; 4],
+        candidate_pressures_psi: None, identification: None, observation: None, module_part_number: None, identified_part_number: None, module_name: None, profile_key: None, module_verified: false, additional_reads: Vec::new(), pressure_agreement: [None; 4],
         decode_error: None, probe: "Live TPMS scan", reconnect_required: false,
     };
     // Use the negotiated protocol, including A6. No ATI or adapter reset.
@@ -452,6 +454,7 @@ where F: FnMut(&str, &mut Vec<u8>) -> Result<(), TransportError> {
         trace.identification = observe_identification(&ident);
         if let Some(ident) = trace.identification.as_ref().filter(|ident| ident.complete) {
             if let Some(part_number) = identification_part_number(ident) {
+                trace.identified_part_number = Some(part_number.clone());
                 if let Some(profile) = crate::service::tpms::catalog::identify_by_part_number(&part_number) {
                     let descriptor = crate::service::tpms::catalog::descriptor(profile);
                     // Only this exact captured profile currently has a live decoder.
