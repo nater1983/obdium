@@ -839,6 +839,7 @@ pub fn listen_bluetooth(_window: &Arc<WebviewWindow>) {}
 
 pub fn listen_describe_dtcs(window: &Arc<WebviewWindow>) {
     let window = Arc::clone(window);
+    let emit_window = Arc::clone(&window);
     window.listen("describe-dtcs", move |event| {
         let codes: Vec<String> = serde_json::from_str(event.payload()).unwrap_or_default();
         let described: Vec<_> = codes.into_iter()
@@ -871,6 +872,6 @@ pub fn listen_describe_dtcs(window: &Arc<WebviewWindow>) {
                     "manual": true
                 })
             }).collect();
-        let _ = window.emit("dtc-descriptions", described);
+        let _ = emit_window.emit("dtc-descriptions", described);
     });
 }
