@@ -277,18 +277,20 @@ impl BtShell {
             }
         });
 
-        let mut shell = BtShell { master, child, rx };
-        // Register this PTY session as the agent so PIN/passkey prompts are
-        // delivered here rather than disappearing into a desktop agent.
-        shell.send("agent KeyboardDisplay");
-        let _ = shell.wait_for(Duration::from_secs(3), |line| {
+        Ok(BtShell { master, child, rx })
+    }
+
+    fn register_agent(&mut self) {
+        // Register only for pairing. Scanning should not replace the desktop's
+        // default agent or redirect unrelated pairing prompts into this PTY.
+        self.send("agent KeyboardDisplay");
+        let _ = self.wait_for(Duration::from_secs(3), |line| {
             line.contains("Agent registered").then_some(())
         });
-        shell.send("default-agent");
-        let _ = shell.wait_for(Duration::from_secs(2), |line| {
+        self.send("default-agent");
+        let _ = self.wait_for(Duration::from_secs(2), |line| {
             line.contains("Default agent request successful").then_some(())
         });
-        Ok(shell)
     }
 
     fn send(&mut self, cmd: &str) {
@@ -392,6 +394,7 @@ pub fn pair(address: &str) -> Result<(), String> {
     }
 
     let mut shell = BtShell::start()?;
+    shell.register_agent();
     let mut last_error = String::from("The adapter did not answer.");
     for pin in PINS {
         shell.send(&format!("pair {address}"));
