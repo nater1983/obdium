@@ -194,9 +194,14 @@ pub fn set_powered(on: bool) -> Result<(), String> {
         return Err("This computer has no Bluetooth adapter, or the Bluetooth service is not running.".into());
     }
     let output = bluetoothctl(&["power", if on { "on" } else { "off" }])?;
-    if output.to_ascii_lowercase().contains("blocked") || output.to_ascii_lowercase().contains("rfkill") {
+    let lower = output.to_ascii_lowercase();
+    if lower.contains("blocked") || lower.contains("rfkill") {
         Err("Bluetooth is switched off by a hardware or rfkill switch.".into())
-    } else { Ok(()) }
+    } else if lower.contains("failed") {
+        Err(output)
+    } else {
+        Ok(())
+    }
 }
 
 /// Paired Bluetooth devices that look like OBD adapters, read from BlueZ over D-Bus.
@@ -273,8 +278,16 @@ impl BtShell {
         });
 
         let mut shell = BtShell { master, child, rx };
-        // let it register its agent before we use it
-        shell.wait_for(Duration::from_secs(3), |l| l.contains("Agent registered").then_some(()));
+        // Register this PTY session as the agent so PIN/passkey prompts are
+        // delivered here rather than disappearing into a desktop agent.
+        shell.send("agent KeyboardDisplay");
+        let _ = shell.wait_for(Duration::from_secs(3), |line| {
+            line.contains("Agent registered").then_some(())
+        });
+        shell.send("default-agent");
+        let _ = shell.wait_for(Duration::from_secs(2), |line| {
+            line.contains("Default agent request successful").then_some(())
+        });
         Ok(shell)
     }
 
@@ -431,7 +444,12 @@ pub fn forget(address: &str) -> Result<(), String> {
     if parse_mac(address).is_none() {
         return Err("Not a Bluetooth address.".into());
     }
-    bluetoothctl(&["remove", &address.to_ascii_uppercase()]).map(|_| ())?;
+    let output = bluetoothctl(&["remove", &address.to_ascii_uppercase()])?;
+    if output.to_ascii_lowercase().contains("failed") {
+        Err(output)
+    } else {
+        Ok(())
+    }
 }
 
 /// Ask the adapter which RFCOMM channel its serial port is on.
