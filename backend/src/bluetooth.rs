@@ -808,6 +808,14 @@ mod tests {
         assert!(!looks_like_obd("iPhone (6)", &["0000110a-0000-1000-8000-00805f9b34fb".into()]));
     }
 
+    #[test]
+    fn parses_bluetoothctl_properties() {
+        let output = "Controller 00:11:22:33:44:55 (public)\nPowered: yes\nDiscoverable: no\n";
+        assert_eq!(property(output, "Powered"), Some("yes"));
+        assert_eq!(property(output, "Discoverable"), Some("no"));
+        assert_eq!(property(output, "Missing"), None);
+    }
+
 
     #[test]
     fn sockaddr_layout() {
