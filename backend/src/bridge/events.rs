@@ -348,7 +348,11 @@ pub fn listen_connect_elm(window: &Arc<WebviewWindow>) {
                 let obd = obd.lock().unwrap();
                 let band = obd.serial_port_baud_rate().unwrap_or_default();
                 let port = obd.serial_port_name().unwrap_or_default();
-                let message = format!("Connected to port {port} on {band} baud");
+                let message = if port.to_ascii_uppercase().starts_with("BLUETOOTH") {
+                    format!("Connected to {port}")
+                } else {
+                    format!("Connected to port {port} on {band} baud")
+                };
                 do_send_connection_status(&window_arc, &obd, message, true);
             }
 
