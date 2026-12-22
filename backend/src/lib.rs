@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+pub mod bluetooth;
+
 mod cmd;
 pub mod ai_providers;
 pub mod diagnostics;

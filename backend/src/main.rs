@@ -1,11 +1,13 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai;
+
 mod bridge;
 mod stats;
 
 use bridge::events::{
-    do_send_connection_status, listen_connect_elm, listen_decode_vin, listen_send_ports,
+    do_send_connection_status, listen_bluetooth, listen_connect_elm, listen_decode_vin, listen_send_ports,
 };
 use obdium::{
     vin::{vpic_db_path, APP_DATA_DIR},
@@ -173,6 +175,9 @@ fn main() {
                 listen_connect_elm(&window_arc);
                 listen_mcp(&window_arc);
                 bridge::ai::listen_ai(&window_arc);
+                listen_bluetooth(&window_arc);
+                bridge::events::listen_describe_dtcs(&window_arc);
+                ai::listen_ai(&window_arc);
 
                 while !frontend_ready.load(Ordering::SeqCst) {
                     sleep(Duration::from_millis(100));
@@ -181,7 +186,12 @@ fn main() {
                 sleep(Duration::from_secs(1));
 
                 // load vpic database
-                let _ = try_load_vpic_database(&window_arc, db_path, xz_path);
+                let window_vpic = Arc::clone(&window_arc);
+                std::thread::spawn(move || {
+                    if let Err(err) = try_load_vpic_database(&window_vpic, db_path, xz_path) {
+                        eprintln!("[LOAD_VPIC_DATABASE] VPIC load failed: {err}");
+                    }
+                });
             });
 
             Ok(())
