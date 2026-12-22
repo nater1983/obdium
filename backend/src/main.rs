@@ -125,6 +125,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
+        .invoke_handler(tauri::generate_handler![bridge::tpms::tpms_preview, bridge::tpms::tpms_inspect_adapter, bridge::tpms::tpms_probe_compass, bridge::tpms::tpms_scan_live])
         .setup(|app| {
             let window = app.get_webview_window("main").unwrap();
             let frontend_ready = Arc::new(AtomicBool::new(false));
@@ -138,6 +139,19 @@ fn main() {
                 .path()
                 .resolve("data/vpic.sqlite.xz", tauri::path::BaseDirectory::Resource)
                 .unwrap();
+
+            // Linux packages may install resources under /usr/share instead
+            // of the resource directory selected by Tauri.
+            #[cfg(target_os = "linux")]
+            let xz_path = {
+                let installed = PathBuf::from("/usr/share/obdium/data/vpic.sqlite.xz");
+                if !xz_path.is_file() && installed.is_file() {
+                    println!("[LOAD_VPIC_DATABASE] Using Linux resource fallback: {}", installed.display());
+                    installed
+                } else {
+                    xz_path
+                }
+            };
 
             spawn(async move {
                 // Detect when the frontend is loaded

@@ -1,0 +1,122 @@
+# OBD-only TPMS service functions
+
+## Phase 1: research and capability framework
+
+Initial research target: 2014 Jeep Compass, Wireless Control Module (WCM).
+The service information describes WCM data display and TPMS programming
+functions, but does not establish the actual diagnostic request bytes,
+response identifiers, or ELM327 accessibility for the target vehicle.
+Candidate identification is not module detection. No transport operations
+are implemented in this phase.
+
+The framework consumes decoded make, model and year, without modifying the
+VIN decoder. If the VIN decoder provides an incorrect make, eligibility
+fails closed. No RF hardware, sensor activation, cloning or blank-sensor
+programming is in scope.
+
+## Transport work required before enabling any reads
+
+- Establish the exact WCM network and diagnostic addressing from a verified
+  vehicle-specific source or authorized diagnostic capture.
+- Confirm adapter access to that network through the OBD connector.
+- Use a documented read-only identification request and validate its
+  responding ECU, service, payload and negative responses.
+- Serialize adapter configuration and diagnostic transactions with ordinary
+  PID polling, terminal commands and MCP requests. Do not hold the global
+  connection registry lock during I/O.
+- Restore original addressing, filtering, protocol and formatting before
+  resuming ordinary polling. If restoration cannot be established,
+  disconnect safely and report the failure.
+- Keep replay/demo mode separate from live vehicle operations.
+- Use bounded timeouts and test malformed, partial and unexpected replies.
+
+## State-changing operations
+
+Clear codes, sensor registration and relearn remain disabled. Future
+implementation requires documented procedures, verified module identity,
+known sensor IDs when required, explicit user confirmation and read-back
+verification. A positive response alone is not proof of relearn completion.
+Never disable TPMS or suppress genuine low-pressure warnings.
+
+## Validation
+
+Run from backend:
+
+    cargo test --lib service::tpms
+
+This phase adds four unit tests for candidate identification and capability
+gating. It does not claim hardware compatibility or successful relearning.
+
+## Phase 2: offline Toyota reference codec
+
+Reference: [roosht3/tpms-relearn protocol notes](https://github.com/roosht3/tpms-relearn/blob/d8c9741e9319d03403c02e66b789f9a0814f54ad/docs/protocol.md) and [service implementation](https://github.com/roosht3/tpms-relearn/blob/d8c9741e9319d03403c02e66b789f9a0814f54ad/tpms_relearn/service.py), MIT licensed. Rust implementation is written from the documented wire layout, with the reference's attribution and license retained below.
+
+The reference reports successful legacy CAN ID registration on a 2023 C-HR and a 2022 Corolla. The Toyota candidate profiles and offline single-frame decoder recognize the observed sensor-count and sensor-ID response formats. The decoder validates sender, extended address, length, response identifier, negative responses, sensor count, and unique nonempty IDs. It deliberately rejects segmented frames, pending replies and unrecognized layouts. Sensor slots are not wheel positions. The five-sensor count fixture is synthetic; it is not a separate live validation result.
+
+No commands are dispatched, no live transport is connected, no frontend feature is enabled, and no write payloads are implemented. The untested Toyota UDS variant is out of scope for now. Jeep WCM addressing remains unverified; never use the Toyota profile on Jeep. Next: verified exclusive adapter transport, strict reply collection, restoration of settings, then read-only live validation.
+
+Reference license: see [third-party notice](tpms-reference-license.txt).
+
+## Phase 3a: exclusive adapter inspection
+
+The new library API uses the existing OBD mutex and a scoped polling pause. It only accepts ATI and ATDPN, rejects replay/recording, checks for pending serial input, bounds read/write loops using the serial timeout and a deadline, validates a complete prompt-terminated response, restores the host serial timeout and disconnects on an uncertain exchange. It has no frontend/MCP handler. Busy access fails immediately rather than queuing. Five additional offline tests cover the pause guard, contention, demo/disconnected rejection, bounded response parsing, and adapter identification.
+
+This is not live module detection. The ordinary terminal can change ELM configuration without tracking it; therefore CAN addressing changes and automatic restoration of the full adapter state are not yet implemented. No new ECU requests or write routines are enabled. Existing connection lifecycle and ordinary polling code remain unchanged. Timing and serial driver behavior still require live testing.
+
+## Chrysler reference codec (offline, parallel to Phase 3 transport)
+
+Reference: [latonita/jeep-canbus recorded probe log](https://github.com/latonita/jeep-canbus/blob/06e8f581e35774205c08b464210fc9fa5043d1e2/jeep-aux-and-can-gateway/docs/PROBE-LOG.md) and [TPMS signal definitions](https://github.com/latonita/jeep-canbus/blob/06e8f581e35774205c08b464210fc9fa5043d1e2/jeep-carputer/core/TpmsSignals.cpp), MIT licensed. See [reference license](tpms-chrysler-reference-license.txt). The Rust decoder is written from the documented wire layout and recorded responses. No vendor database or generated proprietary diagnostic tables are imported.
+
+The reference vehicle is a 2005 Jeep Grand Cherokee WH 3.0 CRD, with WCM on CAN-B at 83.333 kbit/s, normal CAN identifiers 0x600/0x500 and KWP over CAN. Captured service 0x21 replies report four road-sensor pressure bytes in psi, and individual sensor replies include three unclassified bytes. Slot indices do not identify physical corners. Sensor IDs, temperature conversion, validity flags and pairing state are unverified. The reference log also provides service 0x18 DTC response fixtures. Decode only already reassembled PDUs, checking exact length, sender, expected service/identifier and count. Raw DTC status is retained; pending replies remain errors. No registration, clear, security access or transmit path is added.
+
+Make/model/year identifies a research candidate, not an exact engine/platform match. The offline codec accepts the Grand Cherokee reference candidate and, with explicit experimental opt-in, the Compass candidate; Toyota remains excluded. No operations become live-enabled. Ordinary adapter access to the reference CAN-B network, and the 2014 Compass protocol, remain unverified. The source uses custom gateway hardware, not a demonstrated standard ELM327 connection. The separate carputer project has offline tests but reports no live hardware validation. Eight regression tests are added; compilation and execution still need validation.
+
+## Experimental Compass compatibility
+
+The 2014 Jeep Compass remains the primary live validation target. The Chrysler codec now requires an explicit read mode: ReferenceOnly for the Grand Cherokee candidate, or ExperimentalCompass for the Compass. Both use the recorded reference response layout, with identical sender, length, service, identifier and negative-response checks. Experimental decoding does not establish module identity, actual bus rate, addressing, pressure validity or sensor presence. Results from this mode must remain labeled experimental until verified with real Compass captures and independent pressure measurements. The two added tests use existing Grand Cherokee fixtures, not new Compass measurements.
+
+This change does not enable live requests. Before a read-only compatibility probe can run, verify the actual network and adapter access, implement safe configuration restoration, confirm module identity, and require explicit experimental opt-in. Do not assume the Grand Cherokee's 83.333 kbit/s network is the Compass network. Unknown sensor IDs, temperature and pairing state remain unverified. No registration, relearn, clearing or security access is enabled.
+
+## Expanded Chrysler read-only codec
+
+Additional reference: [Hiworld TPMS poll specification](https://github.com/latonita/hiworld-custom-canbox/blob/b2f4f184bf0db21d009d8cf53e9e9b6f04de8000/docs/TPMS-POLL-SPEC.md) and [implementation](https://github.com/latonita/hiworld-custom-canbox/blob/b2f4f184bf0db21d009d8cf53e9e9b6f04de8000/app/logic/custom_decode.cpp). Independently written Rust from documented wire facts; no firmware code or vendor database imported. Accept exact six- or seven-byte sensor PDUs, retain the optional last byte, and validate normal-address single frames using declared PCI length. Toyota extended addressing is unchanged. Candidate temperature (raw minus 50, FF unknown), battery/trigger/state bits and diagnostic warning bits are unverified. The reference contradicts itself about temperature validation and individual pressure offset differs from earlier evidence. Prefer 21 3B and preserve raw individual pressure. Never automatically classify very low pressure as an absent sensor. Slot positions remain unmapped. New tests use synthetic/reference data, not Compass captures.
+
+The [JL PowerNet scripts](https://github.com/rstellhorn/jeep-jl-powernet-scripts/blob/main/tkcan.py) describe passive 0x296 CAN-C tire data for 2018+ JL with a different scale (7 kPa/count). This is not imported into the older WCM profile. No live requests, configuration changes, registration, DTC clearing or dependencies are added. Five additional offline tests; staleness tracking and multi-frame transport remain future work.
+
+## Phase 3b.1: known-baseline configuration transaction foundation
+
+ELM command semantics reference: [ELM327L datasheet](https://www.elmelectronics.com/wp-content/uploads/2017/04/ELM327L_DSB.pdf). The offline configuration planner handles a deliberately limited subset of standard 11-bit CAN adapter settings: transmit header, default or exact receive filter, echo, linefeeds, headers, spaces, DLC display, automatic formatting and automatic flow control. It refuses an unknown baseline and invalid identifiers, generates only typed AT setting commands, reapplies the receive filter after a changed header, and constructs an explicit restoration plan. An exact single OK acknowledgement (optional matching echo) is required. Any failed or ambiguous acknowledgement invalidates the mock channel and stops further I/O; restoration failure is distinct from setup failure. Six new tests cover the plan, no-op, header/filter ordering and failure at every setup and restoration step.
+
+There is intentionally no production implementation of the configuration channel or ECU transaction callback. A caller-supplied baseline is not a hardware snapshot. ATDPN does not prove address/filter/formatting state, and ordinary terminal commands can change untracked state. Before wiring this to a real serial adapter, establish exclusive ownership, prove a known baseline including addressing mode, flow-control mode, response enablement and timing, and enforce prompt synchronization and disconnect on failure. No persistent protocol setting or bitrate is changed. Do not infer a Compass bitrate from the WH reference. Nonstandard user CAN protocols and adapter capability checks are deferred. No TPMS requests, security access, clearing or registration are enabled. Compilation and hardware tests remain pending.
+
+## Shared enhanced diagnostics foundation (before Phase 3b.2)
+
+The existing adapter inspection, configuration planner and ISO-TP single-frame decoder now live under `backend/src/diagnostics/`. Shared protocol errors contain only communication/response failures, while TPMS retains its existing domain error API and compatibility wrappers. The old `service::tpms::transport` import is a re-export, not a second implementation. New KWP local-identifier and UDS two-byte DID reply helpers share envelope validation, including exact negative responses. All original test bodies are retained; generic tests moved with their implementations. Three additional tests cover KWP, UDS and TPMS error compatibility. Existing PID polling, VIN, TPMS profile selection and live-operation gating are unchanged. This is not an implementation of complete KWP/UDS session handling or multi-frame transport. No vendor database imported; no new dependency or ECU request added. Run `cargo test --lib diagnostics::` and `cargo test --lib service::tpms` to cover both test namespaces. The generic signal model, TPMS sensor model and production adapter state tracking remain next steps. Compilation remains pending.
+
+## Early TPMS frontend development preview
+
+The TPMS Service sidebar screen exposes only two new Tauri commands: offline preview and read-only adapter inspection. Profiles are an explicit offline selection, never authorization to access an ECU. Chrysler previews decode the recorded WH pressure, individual sensor and fault fixtures via the existing Rust codecs, including experimental Compass mode, and label their origin. Toyota previews use synthetic sensor IDs and verify a complete snapshot. Neither preview claims connected-vehicle readings. The adapter inspection command runs the existing bounded ATI/ATDPN inspection on a blocking worker, with the OBD mutex and no connection registry lock held during I/O; an uncertain exchange may disconnect as before. Demo/replay/recording restrictions remain enforced by the backend. No WCM/TPMS requests, registration, clearing or relearn handler is enabled. Live buttons are disabled. Two binary unit tests exercise preview capability gating and source labeling; run cargo test --bin obdium bridge::tpms in addition to library tests. Frontend integration and live adapter inspection still require build and runtime validation.
+
+## Experimental live Compass pressure trace (early testing)
+
+A deliberately limited one-shot probe is available before full Phase 3b.2 restoration. Explicitly confirm a parked 2014 Compass with ignition on and engine off. Requires a fixed standard 11-bit CAN protocol (6 or 8) chosen by the user; no automatic search or bitrate change. Inspect ATI and ATDPN, reset the adapter (not the ECU) using ATZ, require the same fixed protocol afterwards, configure the reference normal-address CAN header/filter and raw formatting with exact acknowledgements, recheck protocol and send only a single reference pressure read (02 21 3B with padding). No auto flow control or multi-frame continuation; no retry. The reference IDs 0x600/0x500 are from the Grand Cherokee WH, not verified on Compass or on the selected bus. Capture complete or partial accepted ASCII bytes and error for each exchange. Candidate decoding requires exactly one matching normal-address frame and strict pressure layout; identity, pressure, slot assignment and sensor health are unverified. NO DATA is not proof of absence. The OBD mutex and poll pause protect the exchange, and the connection is discarded after any attempt, including setup failure; ordinary reconnect is required because complete prior adapter configuration restoration has not been implemented. Adapter reset may be unsupported; if any setup step fails, no pressure request is issued. No ECU writes or session changes are enabled. This is not a full passive bus capture. Five additional mock tests; compilation and hardware validation pending. The guided automatic relearn proposal is deferred in favor of actual adapter observation.
+
+## Compass diagnostic gateway investigation: identification and pressure capture
+
+The parked 2014 Compass experimental probe now accepts only fixed ELM protocol 6 (11-bit, 500 kbps). This is a diagnostic-network choice, not proof of the internal WCM bus or gateway routing. The reference [WH module identification capture](https://github.com/latonita/jeep-canbus/blob/06e8f581e35774205c08b464210fc9fa5043d1e2/jeep-aux-and-can-gateway/docs/PROBE-LOG.md) documents 1A 87 at 0x600/0x500. The UI defaults to that identification request, with a separate 21 3B pressure choice. One ECU request per connection, no automatic fallback, no flow control, no session changes, no writes. Matching 5A 87 single frames retain the exact declared PDU; matching first frames retain only the captured bytes and declared length. Neither proves module identity or extracts a part number. Incomplete frames are explicitly labeled, malformed/negative/unexpected replies remain raw, and the connection is closed as before. The user must reconnect normally between captures. The pressure probe remains available separately. Four new mock tests cover protocol gating, complete and partial identification and malformed replies. Actual Compass address, routing and response layout remain unverified. Compilation/runtime testing pending.
+
+## Phase 3d.1: bounded multi-frame identification capture
+
+The shared diagnostics ISO-TP reassembly module now accepts ordered standard-ID classic CAN normal- or extended-address responses. It validates the sender, address, frame type, declared 12-bit length, sequence (including rollover), required data bytes and absence of trailing frames. Only padding in the final frame is discarded. Valid incomplete captures are explicitly incomplete. A separate strict ELM text parser accepts header-bearing spaced raw frames and rejects mixed status lines or malformed tokens. The experimental Compass identification probe now requires exact acknowledgements for AL, FCSH600, FCSD300005, FCSM1 and CFC1 after the existing fixed protocol 6 and receive-filter setup. These use ELM327 adapter-managed flow control with a 5 ms requested separation time; see [ELM327 datasheet](https://www.elmelectronics.com/wp-content/uploads/2017/01/ELM327DS.pdf), CAN flow control section. Acknowledgements do not prove clone capability. Only one allowlisted identification read is sent, with the adapter handling transport flow-control frames; no manual continuation, retry or additional diagnostic request. Identification decoding is limited to 512 PDU bytes, 80 formatted frames and existing 4096-byte response/deadline bounds. It displays complete or partial matching 5A 87 bytes and frame count, not a verified part number or module identity. Pressure remains single-frame with CFC0. The connection is discarded as before; no ECU writes or new dependencies. Twelve new tests cover shared reassembly, ELM parsing and probe integration. Actual adapter compatibility, module addresses and vehicle validation remain pending. The host parser is not a substitute for adapter-side timeout/flow-control enforcement.
+
+## ATI responsiveness fix
+
+Integrate disconnect lifecycle changes from c0b9291 without replacing TPMS invokes. The terminal decodes the JSON string, allows one worker transaction, pauses polling with RAII, bounds mutex acquisition to approximately two seconds and executes I/O off the event thread. ATI uses bounded raw prompt transport rather than PID parsing; an uncertain exchange disconnects. Periodic polling and connection monitoring skip contended locks. Once-only requests run on a dedicated thread. Connection status requests no longer wait in the event callback. The startup ATI port scanner is unchanged; remaining synchronous callbacks and OS driver behavior are not proven responsive. Hardware confirmation pending; no new TPMS operations enabled.
+
+## Generic read access foundation
+
+`service/tpms/access.rs` provides typed read plans, profile-owned routes, single-frame request encoding and a common observation dispatcher using strict shared ISO-TP reassembly. The Chrysler and Toyota codecs are reused. The HMC/KMC reference is based on [DohyunKang/TPMS_DTC](https://github.com/DohyunKang/TPMS_DTC/blob/80308862d6e4c5444c008cb46bab0c0786fc4133/TPMS_DTC/Main.cs), with independently written decoding and no assumed vehicle fitment. It retains all 32 sensor ID bits without inventing sentinel semantics, and keeps unknown status/DTC layouts raw. The Toyota legacy read plans use extended addressing, not the normal-address Compass setup. All observations explicitly remain unverified. Only the existing confirmed Compass one-shot worker is wired to live access, now using the shared catalog and decoder for identification, aggregate pressures, numbered sensor readings, slot diagnostics and read-only faults. Other profiles remain offline. The worker still requires fixed protocol 6, verified setup acknowledgements, and closes the connection; the Compass internal bitrate and gateway route remain unknown. No new session, security, clear, relearn or registration command. No wireless dependencies. Six new tests cover plans, response validation, unknown fields, Toyota and HMC/KMC fixtures and the live worker mock. Hardware and full Rust build pending.
+
+## Simplified live TPMS scan
+
+The frontend now has a single Scan TPMS action, using the VIN-derived identity cached on the active OBD connection. Only the existing 2014 Compass candidate route is enabled. No sample data or manual profile selector. The scan uses negotiated protocol 6 (including automatic A6), reads pressure first and optionally captures module identification, and retains all replies in a copyable transcript. No ATI, ATZ, security access, write, registration, or relearn request. After a complete prompt, restore the normal dashboard configuration and require a matching 0100 reply and protocol check; close the connection on uncertain transport or failed recovery. Restoration returns to standard dashboard settings, not arbitrary terminal customizations. No route or pressure layout is verified for Compass. Other manufacturers remain offline. Five new mock regression tests; Rust build and vehicle validation pending.

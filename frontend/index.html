@@ -15,6 +15,7 @@
     <script type="module" src="scripts/pids.js"></script>
     <script type="module" src="scripts/readiness.js"></script>
     <script type="module" src="scripts/dtcs.js"></script>
+    <script type="module" src="scripts/tpms.js"></script>
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="layout.css" />
     <link rel="stylesheet" href="scrollbar.css" />
@@ -29,6 +30,7 @@
     <link rel="stylesheet" href="components/graphs.css" />
     <link rel="stylesheet" href="components/pid-list.css" />
     <link rel="stylesheet" href="components/dtcs.css" />
+    <link rel="stylesheet" href="components/tpms.css" />
 
     <link rel="stylesheet" href="fonts.css" />
   </head>
@@ -128,6 +130,14 @@
           />
           <path d="M12 9v4" />
           <path d="M12 17h.01" />
+        </svg>
+      </button>
+      <button class="sidebar-button" id="tpms-sidebar-button"
+        data-tooltip="TPMS SERVICE" data-screen="view-tpms" aria-label="TPMS service">
+        <svg xmlns="http://www.w3.org/2000/svg" width="30" viewBox="0 0 24 24"
+          fill="none" stroke="currentColor" stroke-width="1.9"
+          stroke-linecap="round" stroke-linejoin="round" class="sidebar-button-img">
+          <path d="M6 4 3 7v10l3 3M18 4l3 3v10l-3 3M6 20h12M9 20v2M15 20v2M12 6v7M12 16h.01"/>
         </svg>
       </button>
       <button
@@ -642,6 +652,31 @@
 
         <div class="pid-empty" id="pid-empty"></div>
         <div id="pid-list" class="pid-list"></div>
+      </div>
+
+      <div id="view-tpms" class="screen" style="display: none">
+        <div class="screen-label">TPMS SERVICE</div>
+        <div class="tpms-scroll">
+          <section class="tpms-panel">
+            <h2>Live tire pressures</h2>
+            <p id="tpms-connection">Not connected</p>
+            <p id="tpms-vehicle">Waiting for vehicle identification</p>
+            <p class="tpms-muted">Read-only TPMS diagnostics. No registration or clearing.</p>
+            <label class="tpms-probe-confirm"><input type="checkbox" id="tpms-probe-confirm" />
+              Vehicle parked, ignition on, engine off.</label>
+            <div class="button-row tpms-actions">
+              <button id="tpms-probe-run" class="btn" disabled>SCAN TPMS</button>
+              <button id="tpms-probe-copy" class="btn" disabled>COPY TRACE</button>
+            </div>
+            <p id="tpms-probe-status" role="status" aria-live="polite">Connect normally to begin.</p>
+            <div id="tpms-slots" class="tpms-slots"></div>
+            <p class="tpms-muted">Candidate readings are not verified tire measurements or mapped wheel positions. Check actual pressure with a gauge.</p>
+            <details>
+              <summary>Live diagnostic transcript</summary>
+              <textarea id="tpms-probe-output" readonly rows="12" aria-label="Recorded adapter request and response transcript"></textarea>
+            </details>
+          </section>
+        </div>
       </div>
 
       <div id="readiness-tests" class="screen" style="display: none">

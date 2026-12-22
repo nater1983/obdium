@@ -51,7 +51,7 @@ pub fn critical_frequency_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD
                 continue;
             }
 
-            let mut obd = obd.lock().unwrap();
+            let Ok(mut obd) = obd.try_lock() else { continue; };
             if !obd.is_connected() {
                 break;
             }
@@ -100,7 +100,7 @@ pub fn high_frequency_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) 
                         drivers_demand_engine_torque,
                         actual_engine_torque,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Ok(mut obd) = obd.try_lock() else { continue; };
                         if !obd.is_connected() {
                             break;
                         }
@@ -135,7 +135,7 @@ pub fn high_frequency_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) 
                         fuel_rail_pressure,
                         fuel_rail_gauge_pressure,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Ok(mut obd) = obd.try_lock() else { continue; };
                         if !obd.is_connected() {
                             break;
                         }
@@ -168,7 +168,7 @@ pub fn high_frequency_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) 
                         timing_advance,
                         boost_guage_pressure,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Ok(mut obd) = obd.try_lock() else { continue; };
                         if !obd.is_connected() {
                             break;
                         }
@@ -200,7 +200,7 @@ pub fn high_frequency_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) 
                         abs_throttle_c,
                         accel_pedal_d,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Ok(mut obd) = obd.try_lock() else { continue; };
                         if !obd.is_connected() {
                             break;
                         }
@@ -228,7 +228,7 @@ pub fn high_frequency_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) 
                 4 => {
                     // Cycle 5
                     let (acc_pedal_pos_e, acc_pedal_pos_f, engine_torque_data) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Ok(mut obd) = obd.try_lock() else { continue; };
                         if !obd.is_connected() {
                             break;
                         }
@@ -275,7 +275,7 @@ pub fn frequent_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
             match cycles {
                 0 => {
                     let (stft_bank_1, intake_air_temp, intake_manifold_abs_pressure) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Ok(mut obd) = obd.try_lock() else { continue; };
                         if !obd.is_connected() {
                             break;
                         }
@@ -297,7 +297,7 @@ pub fn frequent_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
                 }
                 1 => {
                     let stft_bank_2 = {
-                        let mut obd = obd.lock().unwrap();
+                        let Ok(mut obd) = obd.try_lock() else { continue; };
                         if !obd.is_connected() {
                             break;
                         }
@@ -343,7 +343,7 @@ pub fn less_frequent_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
                         engine_oil_temp_ext,
                         engine_oil_temp_sensors,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Ok(mut obd) = obd.try_lock() else { continue; };
                         if !obd.is_connected() {
                             break;
                         }
@@ -383,7 +383,7 @@ pub fn less_frequent_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
                         catalyst_temp_b2_s1,
                         catalyst_temp_b2_s2,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Ok(mut obd) = obd.try_lock() else { continue; };
                         if !obd.is_connected() {
                             break;
                         }
@@ -417,7 +417,7 @@ pub fn less_frequent_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
                         max_values_for,
                         fuel_injection_timing,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Ok(mut obd) = obd.try_lock() else { continue; };
                         if !obd.is_connected() {
                             break;
                         }
@@ -450,7 +450,7 @@ pub fn less_frequent_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
                         control_mod_voltage,
                         engine_runtime,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Ok(mut obd) = obd.try_lock() else { continue; };
                         if !obd.is_connected() {
                             break;
                         }
@@ -496,7 +496,7 @@ pub fn oxygen_sensors(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
             match cycles {
                 0 => {
                     let (o2_sensor_1, o2_sensor_2, o2_sensor_3, o2_sensor_4) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Ok(mut obd) = obd.try_lock() else { continue; };
                         if !obd.is_connected() {
                             break;
                         }
@@ -530,7 +530,7 @@ pub fn oxygen_sensors(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
                         o2_sensor_af_ratio_3,
                         o2_sensor_af_ratio_4,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Ok(mut obd) = obd.try_lock() else { continue; };
                         if !obd.is_connected() {
                             break;
                         }
@@ -559,7 +559,7 @@ pub fn oxygen_sensors(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
                 }
                 2 => {
                     let (o2_sensor_5, o2_sensor_6, o2_sensor_7, o2_sensor_8) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Ok(mut obd) = obd.try_lock() else { continue; };
                         if !obd.is_connected() {
                             break;
                         }
@@ -593,7 +593,7 @@ pub fn oxygen_sensors(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
                         o2_sensor_af_ratio_7,
                         o2_sensor_af_ratio_8,
                     ) = {
-                        let mut obd = obd.lock().unwrap();
+                        let Ok(mut obd) = obd.try_lock() else { continue; };
                         if !obd.is_connected() {
                             break;
                         }
@@ -638,7 +638,7 @@ pub fn custom_pid_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
             }
 
             {
-                let mut obd = obd.lock().unwrap();
+                let Ok(mut obd) = obd.try_lock() else { continue; };
                 if !obd.is_connected() {
                     break;
                 }
@@ -660,10 +660,10 @@ pub fn custom_pid_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
 }
 
 pub fn once_calls(window: &Arc<WebviewWindow>, obd: &Arc<Mutex<OBD>>) {
-    // Once calls
+    // Once calls perform blocking serial I/O.
     let window = Arc::clone(window);
     let obd = Arc::clone(obd);
-    spawn(async move {
+    std::thread::spawn(move || {
         let mut obd = obd.lock().unwrap();
         if !obd.is_connected() || crate::bridge::events::disconnect_pending() {
             return;
