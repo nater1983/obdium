@@ -3,6 +3,7 @@ const { save } = window.__TAURI__.dialog;
 const { writeFile } = window.__TAURI__.fs;
 const invoke = window.__TAURI__.invoke;
 import { saveConnectionConfig } from "./settings.js";
+import { localizeMessage, msg } from "./i18n.js";
 
 const connectButton = document.getElementById("btn-connect");
 const disconnectButton = document.getElementById("btn-disconnect");
@@ -66,6 +67,8 @@ export function removeNotification(el) {
 }
 
 export function addNotification(title, desc) {
+  title = localizeMessage(title);
+  desc = localizeMessage(desc);
   console.log("created notification", title, desc);
   if (window.hideNotifications) return; 
 

@@ -12,6 +12,7 @@ import {
 } from "./features.js";
 
 import { saveUnitPreference } from "./settings.js";
+import { t, msg } from "./i18n.js";
 
 // ELM connection
 // Changes when connection-status is fired
@@ -84,9 +85,9 @@ clearObdButton.addEventListener("click", clearObdView);
 pauseObdButton.addEventListener("click", () => {
   window.obdViewPaused = !window.obdViewPaused;
   if (obdViewPaused) {
-    pauseObdButton.textContent = "RESUME";
+    pauseObdButton.textContent = msg("resume");
   } else {
-    pauseObdButton.textContent = "PAUSE";
+    pauseObdButton.textContent = t("pause");
   }
 });
 

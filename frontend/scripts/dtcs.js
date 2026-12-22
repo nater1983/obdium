@@ -8,6 +8,7 @@ const { save } = window.__TAURI__.dialog;
 const { writeFile } = window.__TAURI__.fs;
 import { addNotification, btnHoldToActivate } from "./features.js";
 import { rerunSearch } from "./search.js";
+import { setCurrentCodes, openExplanation } from "./explain/panel.js";
 
 const header = document.getElementById("dtc-header");
 const summary = document.getElementById("dtc-summary");
@@ -260,6 +261,11 @@ function createDetail(dtc) {
     );
   }
   if (facts.childNodes.length) detail.append(facts);
+
+  const localExplain = el("button", "btn", "LOCAL EXPLANATION");
+  localExplain.type = "button";
+  localExplain.addEventListener("click", () => openExplanation(dtc.name, dtc.status));
+  detail.append(localExplain);
 
   const snapshot = freezeFrameFor(dtc);
   if (snapshot) detail.append(createFreezeFrame(snapshot));
@@ -699,6 +705,7 @@ listen("freeze-frame", (event) => {
 
 listen("update-dtcs", (event) => {
   codes = Array.isArray(event.payload) ? event.payload : [];
+  setCurrentCodes(codes);
   scanned = true;
   scannedAt = new Date();
   scanButton.disabled = false;
@@ -720,6 +727,7 @@ listen("vehicle-details", (event) => {
 listen("connection-status", (event) => {
   if (!event.payload.connected) {
     codes = [];
+    setCurrentCodes(codes);
     scanned = false;
     vehicle = null;
     freezeFrame = null;

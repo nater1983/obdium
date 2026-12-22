@@ -17,10 +17,8 @@ const disconnectButton = document.getElementById("btn-disconnect");
 const demoStatus = document.getElementById("demo-status");
 
 listen("update-card", (event) => {
-  const cards = document.querySelectorAll(".card");
-  const exists = Array.from(cards).some((card) => {
-    return card.textContent.includes(event.payload.name);
-  });
+  const cards = document.querySelectorAll("#dashboard-cards .card");
+  const exists = Array.from(cards).some((card) => card.dataset.name === event.payload.name);
 
   if (window.obdViewPaused) return;
 
@@ -37,6 +35,7 @@ listen("update-card", (event) => {
     const unitSpan = document.createElement("span");
 
     card.className = "card";
+    card.dataset.name = event.payload.name;
     valueDiv.className = "value";
     unitSpan.className = "unit";
 
@@ -73,7 +72,7 @@ listen("update-card", (event) => {
     const h3 = card.querySelector("h3");
     if (!h3) return;
 
-    const title = h3.textContent?.toLowerCase();
+    const title = card.dataset.name?.toLowerCase();
     if (title == event.payload.name.toLowerCase()) {
       const valueElem = card.querySelector(".value");
 
@@ -165,6 +164,7 @@ listen("connection-status", async (event) => {
 
     const epoch = ++connectionEpoch;
     const serialPort = event.payload.serialPort;
+    window.connectionPort = serialPort;
     const baudRate = event.payload.baudRate;
     const protocol = event.payload.protocol;
 
@@ -234,6 +234,7 @@ listen("connection-status", async (event) => {
     connectionIcon.src = "/assets/icons/not-connected.png";
     connectionIcon.classList.remove("vehicle-quiet");
     window.connected = false;
+    window.connectionPort = null;
     recordResponses.disabled = true;
     replayResponses.disabled = true;
     connectButton.disabled = false;
@@ -280,13 +281,17 @@ listen("update-serial-ports", (event) => {
     const portOption = document.createElement("li");
     portOption.textContent = port.name;
     portOption.dataset.value = port.name;
-    if (scanning) portOption.classList.add("port-checking");
+    const bluetooth = port.name.toUpperCase().startsWith("BLUETOOTH");
+    if (bluetooth) portOption.classList.add("bt-port");
+    else if (scanning) portOption.classList.add("port-checking");
     else if (port.isElm) portOption.classList.add("port-elm");
     else if (checked) portOption.classList.add("port-no-reply");
     serialPortMenu.appendChild(portOption);
 
     portOption.addEventListener("click", () => {
-      if (port.isElm) {
+      if (bluetooth) {
+        setBaudRate(0);
+      } else if (port.isElm) {
         setBaudRate(port.baudRate);
       } else {
         useDefaultBaudRateIfUnset();

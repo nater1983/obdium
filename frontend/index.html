@@ -15,6 +15,10 @@
     <script type="module" src="scripts/pids.js"></script>
     <script type="module" src="scripts/readiness.js"></script>
     <script type="module" src="scripts/dtcs.js"></script>
+    <script type="module" src="scripts/i18n.js"></script>
+    <script type="module" src="scripts/bluetooth.js"></script>
+    <script type="module" src="scripts/ai/chat.js"></script>
+    <script type="module" src="scripts/repair/ui.js"></script>
     <script type="module" src="scripts/tpms.js"></script>
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="layout.css" />
@@ -31,6 +35,10 @@
     <link rel="stylesheet" href="components/pid-list.css" />
     <link rel="stylesheet" href="components/dtcs.css" />
     <link rel="stylesheet" href="components/tpms.css" />
+    <link rel="stylesheet" href="theme.css" />
+    <link rel="stylesheet" href="components/explain.css" />
+    <link rel="stylesheet" href="components/ai.css" />
+    <link rel="stylesheet" href="components/repair.css" />
 
     <link rel="stylesheet" href="fonts.css" />
   </head>
@@ -275,6 +283,26 @@
           <path d="m10 8 4 4-4 4" />
         </svg>
       </button>
+            <button
+        class="sidebar-button"
+        data-tooltip="REPAIR PLAN"
+        data-screen="repair-plan"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" width="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="sidebar-button-img">
+          <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+        </svg>
+      </button>
+      <button
+        class="sidebar-button"
+        data-tooltip="AI MECHANIC"
+        data-screen="ai-assistant"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" width="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="sidebar-button-img">
+          <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z" />
+          <path d="M20 3v4" />
+          <path d="M22 5h-4" />
+        </svg>
+      </button>
       <button
         class="sidebar-button"
         data-tooltip="SETTINGS"
@@ -458,6 +486,32 @@
           CHOOSE A SERIAL PORT AND CLICK 'CONNECT'. IF YOUR ADAPTER'S PORT SAYS
           'NO REPLY', YOU CAN STILL PICK IT AND SET THE BAUD RATE YOURSELF.
         </div>
+        <div class="bt-panel" id="bt-panel">
+          <div class="bt-head">
+            <div class="bt-title">
+              <span class="bt-logo">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 7 10 10-5 5V2l5 5L7 17" /></svg>
+              </span>
+              <div><h3>Bluetooth adapter</h3><p>Connect a wireless ELM327 instead of a USB cable</p></div>
+              <span class="bt-chip" id="bt-radio">Checking…</span>
+            </div>
+            <div class="bt-actions">
+              <button class="btn" id="bt-power" hidden>Turn Bluetooth on</button>
+              <button class="btn primary" id="bt-search">Search for adapters</button>
+            </div>
+          </div>
+          <ol class="bt-steps">
+            <li><b>1</b> Plug the adapter into the car's OBD port and turn the ignition on</li>
+            <li><b>2</b> Search, then pair it (PIN 1234 or 0000 is tried for you)</li>
+            <li><b>3</b> Press <em>Use this adapter</em>, then Connect</li>
+          </ol>
+          <div class="bt-progress" id="bt-progress" hidden><span class="bt-radar"><i></i><i></i></span><span id="bt-progress-text">Searching nearby…</span></div>
+          <div class="bt-list" id="bt-list"></div>
+          <div class="bt-foot">
+            <label class="bt-showall"><input type="checkbox" id="bt-show-all" /><span id="bt-show-all-label">Show other Bluetooth devices</span></label>
+            <div class="bt-message" id="bt-message" hidden></div>
+          </div>
+        </div>
       </div>
 
       <div id="dashboard" class="screen" style="display: flex">
@@ -478,6 +532,10 @@
           >
             CLEAR
           </div>
+          <div class="btn primary ai-launch" id="ai-health-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+            <span>AI health check</span>
+          </div>
         </div>
 
         <div class="grid" id="dashboard-cards" style="display: grid"></div>
@@ -496,6 +554,9 @@
             <div class="btn-hold-fill" id="btn-hold-fill"></div>
           </button>
           <button class="btn" id="dtc-log-file">EXPORT</button>
+          <div class="btn primary ai-launch" id="dtc-plan-button"><span>Repair Plan</span></div>
+          <div class="btn ai-launch" id="dtc-ai-button"><span>Ask AI about these codes</span></div>
+
           <div class="pid-filters" id="dtc-filters">
             <button class="pid-filter active" data-filter="all">
               ALL <span class="pid-filter-count" data-count="all">0</span>
@@ -825,6 +886,31 @@
         />
       </div>
 
+      <div id="repair-plan" class="screen" style="display: none">
+        <div class="rp-top">
+          <div><div id="rp-title" class="screen-label">Repair Plan</div><div id="rp-sub" class="connection-details">Test before you replace.</div></div>
+        </div>
+        <div id="rp-context"></div>
+        <div class="rp-main"><div id="rp-flow"></div><aside id="rp-side"></aside></div>
+      </div>
+      <div id="ai-assistant" class="screen" style="display: none">
+        <div class="ai-top">
+          <div><div id="ai-header" class="screen-label">AI Mechanic</div><div id="ai-sub" class="connection-details">Ask anything about your car.</div></div>
+          <div class="ai-status st-unknown" id="ai-status"><i></i><span></span></div>
+        </div>
+        <div class="ai-toolbar">
+          <div class="ai-chips" id="ai-chips"></div><div class="spacer"></div>
+          <label class="ai-toggle"><input type="checkbox" id="ai-use-data" checked /><span id="ai-use-data-label">Use my car's data</span></label>
+          <button type="button" class="btn" id="ai-new">New chat</button>
+        </div>
+        <div class="ai-log" id="ai-log" aria-live="polite"></div>
+        <form class="ai-form" id="ai-form">
+          <textarea id="ai-text" rows="1" autocomplete="off"></textarea>
+          <button type="button" class="btn" id="ai-stop" style="display: none">Stop</button>
+          <button type="submit" class="btn primary" id="ai-send">Ask</button>
+        </form>
+        <div class="ai-disclaimer" id="ai-disclaimer"></div>
+      </div>
       <div id="settings" class="screen" style="display: none">
         <div id="settings-header" class="screen-label">PREFERENCES</div>
         <div class="connection-details">CONFIGURE SAVED SETTINGS, OPTIONS, AND PREFERENCES</div>
