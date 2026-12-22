@@ -7,6 +7,7 @@ import {
   saveConnectionConfig,
   updateUnitConversionDropdowns,
 } from "./settings.js";
+import { placeCard, refreshDashboardNote } from "./dashboard.js";
 
 const connectionLabel = document.getElementById("connection-label");
 const connectionIcon = document.getElementById("connection-icon");
@@ -58,7 +59,7 @@ listen("update-card", (event) => {
     card.appendChild(h3);
     card.appendChild(valueDiv);
 
-    container.appendChild(card);
+    placeCard(card, event.payload.unit.toLowerCase() !== "no data");
 
     return;
   }
@@ -92,6 +93,7 @@ listen("update-card", (event) => {
             event.payload.unit.toLowerCase() === "no data"
               ? ""
               : event.payload.unit;
+          placeCard(card, event.payload.unit.toLowerCase() !== "no data");
         }
       }
     }
@@ -165,6 +167,7 @@ listen("connection-status", async (event) => {
     const epoch = ++connectionEpoch;
     const serialPort = event.payload.serialPort;
     window.connectionPort = serialPort;
+    refreshDashboardNote();
     const baudRate = event.payload.baudRate;
     const protocol = event.payload.protocol;
 
@@ -235,6 +238,7 @@ listen("connection-status", async (event) => {
     connectionIcon.classList.remove("vehicle-quiet");
     window.connected = false;
     window.connectionPort = null;
+    refreshDashboardNote();
     recordResponses.disabled = true;
     replayResponses.disabled = true;
     connectButton.disabled = false;

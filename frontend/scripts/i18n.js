@@ -6,6 +6,7 @@
 import { getExplainLanguage, setExplainLanguage } from "./explain/panel.js";
 import { LOCALES, LANGUAGE_ORDER } from "./explain/engine.js";
 import { translateSensor } from "./i18n-sensors.js";
+import { relabelDashboard, refreshDashboardNote } from "./dashboard.js";
 
 // Notifications and status messages. Keys are the exact English strings
 // the frontend or backend produce; regex entries capture variable parts.
@@ -393,6 +394,8 @@ function applyLanguage(lang) {
   if (pause && !window.obdViewPaused) pause.textContent = t("pause", lang);
 
   relabelDynamic(lang);
+  relabelDashboard(lang);
+  refreshDashboardNote();
 
   menuButton.querySelector(".lang-current").textContent = LOCALES[lang].meta.native;
   menu.querySelectorAll("li").forEach((li) => li.classList.toggle("active", li.dataset.lang === lang));
