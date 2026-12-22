@@ -92,6 +92,10 @@ fn try_load_vpic_database(
 
     match result {
         Ok(written) if written == EXPECTED_VPIC_SQLITE_FILE_SIZE_BYTES => {
+            // Windows does not replace an existing destination on rename.
+            if db_path.exists() {
+                std::fs::remove_file(&db_path)?;
+            }
             std::fs::rename(&part_path, &db_path)?;
             println!("[LOAD_VPIC_DATABASE] Successfully decompressed and loaded `vpic.sqlite.xz` into `vpic.sqlite`");
             let _ = window.emit("display-notification", FrontendNotification {
