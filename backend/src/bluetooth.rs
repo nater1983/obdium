@@ -86,124 +86,6 @@ fn looks_like_obd(name: &str, uuids: &[String]) -> bool {
     has_spp || obd_name
 }
 
-/// Split a `busctl introspect` value into tokens, keeping quoted strings whole.
-fn busctl_tokens(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut chars = text.chars().peekable();
-    while let Some(&c) = chars.peek() {
-        if c.is_whitespace() {
-            chars.next();
-        } else if c == '"' {
-            chars.next();
-            let mut tok = String::from("\"");
-            while let Some(c) = chars.next() {
-                match c {
-                    '\\' => {
-                        if let Some(n) = chars.next() {
-                            tok.push(n);
-                        }
-                    }
-                    '"' => break,
-                    _ => tok.push(c),
-                }
-            }
-            out.push(tok);
-        } else {
-            let mut tok = String::new();
-            while let Some(&c) = chars.peek() {
-                if c.is_whitespace() {
-                    break;
-                }
-                tok.push(c);
-                chars.next();
-            }
-            out.push(tok);
-        }
-    }
-    out
-}
-
-/// Properties of one D-Bus interface, in the same `{name: {"type", "data"}}`
-/// shape busctl's JSON uses. busctl's own JSON output can't be used: it fails
-/// outright ("Failed to create new json object") once BlueZ has cached
-/// devices with some advertising data.
-fn interface_properties(path: &str, interface: &str) -> Option<serde_json::Value> {
-    let out = Command::new("busctl")
-        .args(["--system", "introspect", "org.bluez", path, interface])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let mut props = serde_json::Map::new();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        let tokens = busctl_tokens(line);
-        if tokens.len() < 4 || tokens[1] != "property" || !tokens[0].starts_with('.') {
-            continue;
-        }
-        let name = tokens[0][1..].to_string();
-        let sig = tokens[2].as_str();
-        let vals = &tokens[3..];
-        if vals.first().map(String::as_str) == Some("-") {
-            continue; // not set
-        }
-        let unquote = |t: &String| t.strip_prefix('"').map(String::from);
-        let data = match sig {
-            "s" | "o" => vals.first().and_then(unquote).map(serde_json::Value::from),
-            "b" => vals.first().map(|v| serde_json::Value::from(v == "true")),
-            "n" | "q" | "i" | "u" | "y" | "x" | "t" => {
-                vals.first().and_then(|v| v.parse::<i64>().ok()).map(serde_json::Value::from)
-            }
-            "as" => Some(serde_json::Value::from(
-                vals.iter().skip(1).filter_map(unquote).collect::<Vec<_>>(),
-            )),
-            _ => None,
-        };
-        if let Some(data) = data {
-            props.insert(name, serde_json::json!({ "type": sig, "data": data }));
-        }
-    }
-    Some(serde_json::Value::Object(props))
-}
-
-/// The Bluetooth adapter(s) and devices BlueZ knows about.
-fn managed_objects() -> Option<serde_json::Map<String, serde_json::Value>> {
-    let out = match Command::new("busctl")
-        .args(["--system", "tree", "--list", "org.bluez"])
-        .output()
-    {
-        Ok(o) if o.status.success() => o.stdout,
-        Ok(o) => {
-            println!(
-                "bluetooth: could not query BlueZ: {}",
-                String::from_utf8_lossy(&o.stderr).trim()
-            );
-            return None;
-        }
-        Err(err) => {
-            println!("bluetooth: busctl not available: {err}");
-            return None;
-        }
-    };
-
-    let adapter_re = regex::Regex::new(r"^/org/bluez/hci\d+$").unwrap();
-    let device_re = regex::Regex::new(r"^/org/bluez/hci\d+/dev_[0-9A-Fa-f_]{17}$").unwrap();
-    let mut objects = serde_json::Map::new();
-    for path in String::from_utf8_lossy(&out).lines().map(str::trim) {
-        let interface = if adapter_re.is_match(path) {
-            "org.bluez.Adapter1"
-        } else if device_re.is_match(path) {
-            "org.bluez.Device1"
-        } else {
-            continue;
-        };
-        if let Some(props) = interface_properties(path, interface) {
-            objects.insert(path.to_string(), serde_json::json!({ interface: props }));
-        }
-    }
-    Some(objects)
-}
-
 /// A Bluetooth device as shown in OBDium's Bluetooth panel.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct BtDevice {
@@ -231,115 +113,97 @@ pub struct BtStatus {
     pub devices: Vec<BtDevice>,
 }
 
-fn adapter_path(objects: &serde_json::Map<String, serde_json::Value>) -> Option<(String, bool)> {
-    objects.iter().find_map(|(path, ifs)| {
-        let a = &ifs["org.bluez.Adapter1"];
-        if a.is_null() {
-            None
-        } else {
-            Some((path.clone(), a["Powered"]["data"].as_bool().unwrap_or(false)))
-        }
+fn bluetoothctl(args: &[&str]) -> Result<String, String> {
+    let out = Command::new("bluetoothctl").args(args).output()
+        .map_err(|e| format!("could not run bluetoothctl: {e}"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if out.status.success() { Ok(stdout) } else {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        Err(if stderr.is_empty() { stdout } else { stderr })
+    }
+}
+
+fn property<'a>(output: &'a str, key: &str) -> Option<&'a str> {
+    output.lines().find_map(|line| {
+        let (name, value) = line.trim().split_once(':')?;
+        (name == key).then_some(value.trim())
     })
 }
 
-fn devices_from(objects: &serde_json::Map<String, serde_json::Value>) -> Vec<BtDevice> {
+/// Read BlueZ devices through bluetoothctl, without a systemd utility.
+fn bluetoothctl_devices() -> Vec<BtDevice> {
+    let output = match bluetoothctl(&["devices"]) {
+        Ok(output) => output,
+        Err(error) => { println!("bluetooth: could not list devices: {error}"); return Vec::new(); }
+    };
+    let uuid_re = regex::Regex::new(r"(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").unwrap();
     let mut devices = Vec::new();
-    for interfaces in objects.values() {
-        let device = &interfaces["org.bluez.Device1"];
-        if device.is_null() {
-            continue;
-        }
-        let Some(address) = device["Address"]["data"].as_str() else {
-            continue;
-        };
+    for line in output.lines() {
+        let mut fields = line.trim().splitn(3, char::is_whitespace);
+        if fields.next() != Some("Device") { continue; }
+        let Some(address) = fields.next() else { continue };
+        if parse_mac(address).is_none() { continue; }
+        let info = bluetoothctl(&["info", address]).unwrap_or_default();
+        let name = property(&info, "Alias").or_else(|| property(&info, "Name"))
+            .filter(|name| !name.is_empty()).unwrap_or("Unnamed device").to_string();
+        let uuids: Vec<String> = uuid_re.find_iter(&info).map(|m| m.as_str().to_ascii_lowercase()).collect();
+        let has_spp = uuids.iter().any(|uuid| uuid.eq_ignore_ascii_case(SPP_UUID));
+        let classic = property(&info, "Class").is_some() || has_spp;
+        let likely_obd = looks_like_obd(&name, &uuids);
+        let rssi = property(&info, "RSSI").and_then(|value| value.parse::<i64>().ok());
         let address = address.to_ascii_uppercase();
-        let raw_name = device["Name"]["data"].as_str();
-        let mut name = device["Alias"]["data"]
-            .as_str()
-            .or(raw_name)
-            .unwrap_or("")
-            .replace(['(', ')'], "")
-            .trim()
-            .to_string();
-        // BlueZ uses the address as the alias of devices with no name
-        if raw_name.is_none() && name.eq_ignore_ascii_case(&address.replace(':', "-")) {
-            name.clear();
-        }
-        let uuids: Vec<String> = device["UUIDs"]["data"]
-            .as_array()
-            .map(|a| a.iter().filter_map(|u| u.as_str().map(String::from)).collect())
-            .unwrap_or_default();
-        let has_spp = uuids.iter().any(|u| u.eq_ignore_ascii_case(SPP_UUID));
-        let classic = !device["Class"].is_null() || has_spp;
-        let named = if name.is_empty() { "Unnamed device".to_string() } else { name.clone() };
-        let likely_obd = !name.is_empty() && looks_like_obd(&name, &uuids) || has_spp;
-        let adapter = BluetoothAdapter { name: named.clone(), address: address.clone() };
+        let adapter = BluetoothAdapter { name: name.clone(), address: address.clone() };
         devices.push(BtDevice {
-            name: named,
-            port: adapter.port_name(),
-            address,
-            paired: device["Paired"]["data"].as_bool().unwrap_or(false),
-            connected: device["Connected"]["data"].as_bool().unwrap_or(false),
-            classic,
-            likely_obd,
-            rssi: device["RSSI"]["data"].as_i64(),
+            name, address, port: adapter.port_name(),
+            paired: property(&info, "Paired") == Some("yes"),
+            connected: property(&info, "Connected") == Some("yes"),
+            classic, likely_obd, rssi,
         });
     }
-    // OBD-looking first, then paired, then strongest signal
-    devices.sort_by(|a, b| {
-        b.likely_obd
-            .cmp(&a.likely_obd)
-            .then(b.paired.cmp(&a.paired))
-            .then(b.rssi.unwrap_or(-200).cmp(&a.rssi.unwrap_or(-200)))
-    });
+    devices.sort_by(|a,b| b.likely_obd.cmp(&a.likely_obd)
+        .then(b.paired.cmp(&a.paired))
+        .then(b.rssi.unwrap_or(-200).cmp(&a.rssi.unwrap_or(-200))));
     devices
 }
 
-/// State of the laptop's Bluetooth and the devices BlueZ knows about.
 pub fn status() -> BtStatus {
-    let Some(objects) = managed_objects() else {
+    let output = match bluetoothctl(&["show"]) {
+        Ok(output) => output,
+        Err(error) => {
+            println!("bluetooth: {error}");
+            return BtStatus { available: false, powered: false, adapter_path: String::new(), devices: Vec::new() };
+        }
+    };
+    let Some(controller) = output.lines()
+        .find(|line| line.trim_start().starts_with("Controller "))
+        .and_then(|line| line.split_whitespace().nth(1))
+    else {
         return BtStatus { available: false, powered: false, adapter_path: String::new(), devices: Vec::new() };
     };
-    let Some((path, powered)) = adapter_path(&objects) else {
-        return BtStatus { available: false, powered: false, adapter_path: String::new(), devices: Vec::new() };
-    };
-    BtStatus { available: true, powered, adapter_path: path, devices: devices_from(&objects) }
+    BtStatus {
+        available: true,
+        powered: property(&output, "Powered") == Some("yes"),
+        adapter_path: controller.to_string(),
+        devices: bluetoothctl_devices(),
+    }
 }
 
 /// Turn the laptop's Bluetooth radio on or off.
 pub fn set_powered(on: bool) -> Result<(), String> {
-    let st = status();
-    if !st.available {
+    if !status().available {
         return Err("This computer has no Bluetooth adapter, or the Bluetooth service is not running.".into());
     }
-    let out = Command::new("busctl")
-        .args([
-            "--system", "set-property", "org.bluez", &st.adapter_path, "org.bluez.Adapter1",
-            "Powered", "b", if on { "true" } else { "false" },
-        ])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        if err.contains("Blocked") || err.contains("rfkill") {
-            Err("Bluetooth is switched off by a hardware or rfkill switch.".into())
-        } else {
-            Err(err)
-        }
-    }
+    let output = bluetoothctl(&["power", if on { "on" } else { "off" }])?;
+    if output.to_ascii_lowercase().contains("blocked") || output.to_ascii_lowercase().contains("rfkill") {
+        Err("Bluetooth is switched off by a hardware or rfkill switch.".into())
+    } else { Ok(()) }
 }
 
 /// Paired Bluetooth devices that look like OBD adapters, read from BlueZ over D-Bus.
 pub fn paired_adapters() -> Vec<BluetoothAdapter> {
-    let Some(objects) = managed_objects() else {
-        return Vec::new();
-    };
-    devices_from(&objects)
-        .into_iter()
-        .filter(|d| d.paired && d.likely_obd)
-        .map(|d| BluetoothAdapter { name: d.name, address: d.address })
+    bluetoothctl_devices().into_iter()
+        .filter(|device| device.paired && device.likely_obd)
+        .map(|device| BluetoothAdapter { name: device.name, address: device.address })
         .collect()
 }
 
@@ -567,17 +431,7 @@ pub fn forget(address: &str) -> Result<(), String> {
     if parse_mac(address).is_none() {
         return Err("Not a Bluetooth address.".into());
     }
-    let st = status();
-    let path = format!("{}/dev_{}", st.adapter_path, address.to_ascii_uppercase().replace(':', "_"));
-    let out = Command::new("busctl")
-        .args(["--system", "call", "org.bluez", &st.adapter_path, "org.bluez.Adapter1", "RemoveDevice", "o", &path])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-    }
+    bluetoothctl(&["remove", &address.to_ascii_uppercase()]).map(|_| ())?;
 }
 
 /// Ask the adapter which RFCOMM channel its serial port is on.
@@ -936,14 +790,6 @@ mod tests {
         assert!(!looks_like_obd("iPhone (6)", &["0000110a-0000-1000-8000-00805f9b34fb".into()]));
     }
 
-    #[test]
-    fn tokenizes_busctl_values() {
-        let t = busctl_tokens(r#".UUIDs property as 2 "0000110a-x" "a \"q\" b" emits-change"#);
-        assert_eq!(t[3], "2");
-        assert_eq!(t[4], "\"0000110a-x");
-        assert_eq!(t[5], "\"a \"q\" b");
-        assert_eq!(t[6], "emits-change");
-    }
 
     #[test]
     fn sockaddr_layout() {
