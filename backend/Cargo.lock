@@ -2287,6 +2287,7 @@ dependencies = [
  "axum",
  "chrono",
  "evalexpr",
+ "libc",
  "http",
  "keyring",
  "num_enum",

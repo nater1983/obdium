@@ -37,6 +37,8 @@ pub enum SensorNumber {
 pub enum Error {
     #[error("Failed to establish connection with adapter")]
     ConnectionFailed,
+    #[error("Could not reach the Bluetooth adapter: {0}")]
+    BluetoothConnectFailed(String),
     #[error("Attempted to perform a read/write action via serial connection, but no serial connection to adapter is active")]
     NoConnection,
 
@@ -323,10 +325,25 @@ impl OBD {
             return Ok(());
         }
 
-        self.connection = serialport::new(port, baud_rate)
-            .timeout(Duration::from_secs(1))
-            .open()
-            .ok();
+        #[cfg(target_os = "linux")]
+        {
+            if crate::bluetooth::is_bluetooth_port(port) {
+                self.connection = Some(Box::new(crate::bluetooth::RfcommPort::open(port)
+                    .map_err(|error| Error::BluetoothConnectFailed(error.to_string()))?));
+            } else {
+                self.connection = serialport::new(port, baud_rate)
+                    .timeout(Duration::from_secs(1))
+                    .open()
+                    .ok();
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.connection = serialport::new(port, baud_rate)
+                .timeout(Duration::from_secs(1))
+                .open()
+                .ok();
+        }
 
         if self.is_connected() {
             let initialized = self.init();
@@ -479,6 +496,9 @@ impl OBD {
             }
         }
 
+        #[cfg(target_os = "linux")]
+        names.extend(crate::bluetooth::paired_adapters().into_iter().map(|adapter| adapter.port_name()));
+
         tidy_port_names(names)
     }
 
@@ -542,6 +562,10 @@ impl OBD {
             .into_iter()
             .map(|name| {
                 std::thread::spawn(move || {
+                    #[cfg(target_os = "linux")]
+                    if crate::bluetooth::is_bluetooth_port(&name) {
+                        return SerialPortCandidate { name, baud_rate: None, is_elm: false };
+                    }
                     let baud_rate = Self::probe_serial_port(&name);
                     SerialPortCandidate {
                         name,
